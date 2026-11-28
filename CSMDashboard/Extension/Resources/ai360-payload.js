@@ -47,7 +47,7 @@
                 'AI_FLAG', 'ITEM_PAST_CURRENT_FUTURE', 'MATERIAL', 'MATERIAL_ID_UNPADDED'],
   };
 
-  var AI360_VERSION = '513';
+  var AI360_VERSION = null; // Current request versions are selected per verified profile.
 
   // CRM ID 10자리 패딩 ("163611" / "0000163611" → "0000163611").
   function padCrm(crmId) {
@@ -115,65 +115,13 @@
 
   // which('activeAcv'|...) → { datablockId, version, payload } 반환. (ai360.har 기준)
   function buildAI360Request(which, crmId) {
-    var dbId = AI360_DB[which];
-    if (!dbId) throw new Error('알 수 없는 AI360 datablock: ' + which);
-    var columns = AI360_COLUMNS[which];
-    var padded = padCrm(crmId);
-
-    var filters = [];
-    var sortSteps = [];
-    var params;
-
-    if (which === 'activeAcv') {
-      // #37: 필터 없음, TARGET_CURRENCY1=EUR
-      params = paramsC(crmId, [aiParamC('TARGET_CURRENCY1', ['EUR'])]);
-    } else if (which === 'consumedAcv') {
-      // #27: SADA.2026 + month>=−14M + AI_FLAG=Yes + SCOPE=Compensation Relevant
-      filters = aiFilterBlock([
-        { column: 'SOLUTION_AREA_ID', operator: 'IN', values: ['SADA.2026'] },
-        { column: 'month', operator: 'GT_EQ', values: ['${exp:currentMonth-14M}'] },
-        { column: 'AI_FLAG', operator: 'IN', values: ['Yes'] },
-        { column: 'SCOPE', operator: 'IN', values: ['Compensation Relevant'] },
-      ]);
-      sortSteps = [sortStep('month', 'ASC')];
-      params = paramsC(crmId);
-    } else if (which === 'usage') {
-      // 월별 traffic — TRAFFIC_STATUS=Traffic만 (렌더에서 penultimate 월 집계)
-      filters = aiFilterBlock([
-        { column: 'TRAFFIC_STATUS', operator: 'IN', values: ['Traffic'] },
-      ]);
-      params = paramsC(crmId);
-    } else if (which === 'unitsCharged') {
-      // #28: SADA.2026
-      filters = aiFilterBlock([
-        { column: 'SOLUTION_AREA_ID', operator: 'IN', values: ['SADA.2026'] },
-      ]);
-      sortSteps = [sortStep('BILL_FROM_DATE', 'DESC'), sortStep('SUB_SOLUTION_AREA', 'ASC'),
-                   sortStep('LOGICAL_PRODUCT', 'ASC'), sortStep('BILL_METRIC_NAME', 'ASC')];
-      params = paramsC(crmId);
-    } else if (which === 'adoption') {
-      // #19: 계정 스코프 2개 (crm_account_id + sap_top_view_parent_id), params 없음
-      filters = aiFilterBlock([
-        { column: 'account_reference_crm_account_id', operator: 'IN', values: [padded] },
-        { column: 'account_reference_sap_top_view_parent_id', operator: 'IN', values: [padded] },
-      ]);
-      params = [];
-    } else if (which === 'contracts') {
-      // #30 기반 + AI 계약만: AI_FLAG=Yes, 취소 제외
-      filters = aiFilterBlock([
-        { column: 'AI_FLAG', operator: 'IN', values: ['Yes'] },
-        { column: 'DEAL_STATUS', operator: 'NOT_IN', values: ['Cancelled'] },
-      ]);
-      params = paramsC(crmId, [aiParamC('IP_CURRENCY', ['EUR'])]);
-    } else {
-      params = paramsC(crmId);
-    }
-
-    return {
-      datablockId: dbId,
-      version: AI360_VERSION,
-      payload: { filters: filters, sortSteps: sortSteps, parameterValues: params, columns: columns, offset: 0, limit: 500 },
-    };
+    var compat = root.One360DatablockCompat;
+    if (!compat && typeof module !== 'undefined' && module.exports) compat = require('./one360-datablock-compat');
+    if (!compat) throw new Error('ONE360 verified request profiles are not loaded');
+    var keys = { activeAcv: 'aiActiveAcv', consumedAcv: 'aiConsumedAcv', usage: 'aiUsage',
+      unitsCharged: 'aiUnitsCharged', adoption: 'aiAdoption', contracts: 'aiContracts' };
+    if (!keys[which]) throw new Error('Unknown AI360 section: ' + which);
+    return compat.buildRequest(keys[which], { accountId: crmId, currency: 'EUR' });
   }
 
   var api = {

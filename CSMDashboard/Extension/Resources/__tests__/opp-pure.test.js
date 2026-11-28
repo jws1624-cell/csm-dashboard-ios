@@ -28,23 +28,23 @@ check('_oppAll 상태변수', /let _oppAll\s*=\s*null/.test(js));
 check('loadOpp → one360GetOpp 호출', /const res = await one360GetOpp\(/.test(js));
 check('loadOpp에 ONE360_OPP sendMessage 없음', !/sendMessage\(\s*\{\s*type:\s*['"]ONE360_OPP['"]/.test(js));
 
-// one360GetOpp는 in-page fetch 래퍼(one360Fetch)를 쓴다
-check('one360GetOpp → one360Fetch 사용', /one360GetOpp[\s\S]{0,1200}one360Fetch\(/.test(js));
-check('one360GetOpp → one360FilterBlock 사용', /one360GetOpp[\s\S]{0,1200}one360FilterBlock\(/.test(js));
-
-// 3개 datablock id
-check('Cloud datablock', js.includes('6224a316-00d5-49c5-bc18-9940e4a6da1b'));
-check('OnPrem datablock', js.includes('8c6c6bef-a588-4c45-8c9b-390beb27b216'));
-check('Service datablock', js.includes('8a8b0794-6edc-4ae7-961d-219e6c6a19ba'));
-
-// version 413 / limit 200 / DRM 4값
-check("version '413'", /const OPP_V\s*=\s*['"]413['"]/.test(js));
-check('limit 200', /limit:\s*200/.test(js));
-check('DRM 4값', /\['Upside',\s*'Committed',\s*'Probable',\s*'Booked\/Won'\]/.test(js));
-
-// Service만 언더스코어 컬럼명 (DRM_Category drmColumn 사용)
-check('Service drmColumn DRM_Category', js.includes("'DRM_Category'"));
-check('Service 언더스코어 컬럼 Opportunity_ID', js.includes("'Opportunity_ID'"));
+// Public getters use the verified profiles and retain each renderer's aliases.
+const Compat = require('../one360-datablock-compat');
+const getter = js.slice(js.indexOf('async function one360GetOpp('), js.indexOf('async function one360GetConsumption('));
+check('public getter queries three sources concurrently', getter.includes('Promise.all(['));
+for (const [key, type] of [['oppCloud', 'Cloud'], ['oppOnprem', 'OnPrem'], ['oppService', 'Service']]) {
+  check(`${type} public profile path`, getter.includes(`one360ProfileRows('${key}'`) && getter.includes(`mapOpp(rows, '${type}')`));
+  const req = Compat.buildRequest(key, { accountId: '163611', saIds: null, quarters: null });
+  const selection = req.payload.parameterValues.find(v => v.parameter === 'IP_ACCOUNT_SELECTION');
+  check(`${type} customer scoped`, selection && selection.values[0] === '0000163611');
+  check(`${type} verified paging`, req.payload.limit === Compat.getProfile(key).pageSize && req.payload.limit > 0);
+  const profile = Compat.getProfile(key);
+  check(`${type} data verified`, profile.dataVerified === true);
+  check(`${type} renderer ID alias`, profile.aliases[type === 'Service' ? 'Opportunity_ID' : 'OpportunityID'] === 'OPPORTUNITY_ID');
+  check(`${type} renderer DRM alias`, profile.aliases[type === 'Service' ? 'DRM_Category' : 'DRMCategory'] === 'DRM_CATEGORY');
+}
+check('opportunity failures stay explicit', getter.includes('ok: false, error: e.message'));
+check('freshness retained across combined sources', getter.includes('results.some(r => r.fresh)'));
 
 // 라우팅 배선
 check('탭 클릭 디스패처에 opp→loadOpp', /_accountDetailTab === 'opp'\)\s*loadOpp\(\)/.test(js));

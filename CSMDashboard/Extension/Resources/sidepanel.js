@@ -4527,6 +4527,20 @@ const _viewStack = [];
 const ONE360_HOST = 'one360.for.sap';
 const ONE360_APP_ID = 'a65523c8-ea3d-4cfb-ada1-7aa8c137998b';
 
+function one360ProfileRows(profileKey, context) {
+  return self.One360DatablockCompat.fetchRows(profileKey, context, req =>
+    one360Fetch(req.datablockId, req.payload, req.host, req.version));
+}
+function one360ProfileSaIds(saFilter, year) {
+  if (!Array.isArray(saFilter) || !saFilter.length || (saFilter.includes('BDC') && saFilter.includes('BTP'))) return null;
+  const y = year || new Date().getFullYear();
+  return saFilter.map(sa => sa === 'BDC' ? `SADA.${y}` : sa === 'BTP' ? `SABTP.${y}` : sa);
+}
+const ONE360_AI_PROFILE_KEYS = {
+  activeAcv: 'aiActiveAcv', consumedAcv: 'aiConsumedAcv', usage: 'aiUsage',
+  unitsCharged: 'aiUnitsCharged', adoption: 'aiAdoption', contracts: 'aiContracts',
+};
+
 // ONE360 세션 확보/유효성/대기는 통합 SessionManager(window.CSMSession)가 담당한다.
 // ONE360 config 등록은 one360FilterBlock/one360Params 정의 뒤에서 수행한다(아래 참조).
 
@@ -4566,35 +4580,18 @@ function saBucketOf(saKey) {
 // 세션 확보/유효성/대기는 window.CSMSession이 담당. ONE360는 토큰 없이 쿠키만 쓰므로
 // 유효성 프로브 = 검증된 ACCOUNT datablock의 축소판(CRMAccountID 1컬럼, limit:1, redirect:'manual').
 // ssoDomainsRe에 itsm 도메인을 포함시켜 ITSM 탭/IdP를 뺏지 않게 한다(상호 조정).
-const ONE360_ACCOUNT_DB = 'cc604004-e0ba-427c-828f-4898564b2987';
 window.CSMSession.registerSystem({
   key: 'one360',
   loginUrl: 'https://one360.for.sap/',
   ssoDomainsRe: window.CSMSession.makeSsoDomainsRe(['one360\\.for\\.sap', 'itsm\\.services\\.sap']),
   needsToken: false,
-  probe: async (cfg) => {
-    const payload = {
-      columns: ['CRMAccountID'],
-      filters: one360FilterBlock([{ column: 'CRMAccountID', values: ['0000000001'] }]),
-      sortSteps: [], parameterValues: one360Params(), offset: 0, limit: 1,
-    };
+  probe: async cfg => {
+    const request = self.One360DatablockCompat.buildMetadataProbe('account');
     let r;
-    try {
-      r = await fetch(
-        `https://${ONE360_HOST}/api/datablocks/v1/apps/${ONE360_APP_ID}/datablocks/${ONE360_ACCOUNT_DB}/fetch-data?version=453`,
-        {
-          method: 'POST', credentials: 'include', redirect: 'manual',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify(payload),
-        }
-      );
-    } catch (_) { return { state: 'invalid' }; }
-    const state = window.CSMSession._classifyProbe({
-      status: r.status, type: r.type, finalUrl: r.url, ssoDomainsRe: cfg.ssoDomainsRe,
-      contentType: r.headers && r.headers.get ? r.headers.get('content-type') : null,
-    });
-    // 프로브 성공 낙관 캐시(ITSM g_ck 캐시와 대칭). valid면 TTL 동안 ensureSession 1단계가 즉시 통과
-    // → 그 구간 ONE360 조회는 프로브를 생략한다. 토큰은 없으므로 센티넬 'probe-ok'로 심음.
+    try { r = await fetch(request.url, { method: 'GET', credentials: 'include', redirect: 'manual', headers: { Accept: 'application/json' } }); }
+    catch (_) { return { state: 'invalid' }; }
+    const state = window.CSMSession._classifyProbe({ status: r.status, type: r.type, finalUrl: r.url,
+      ssoDomainsRe: cfg.ssoDomainsRe, contentType: r.headers && r.headers.get ? r.headers.get('content-type') : null });
     if (state === 'valid') { cfg.token.value = 'probe-ok'; cfg.token.expiry = Date.now() + window.CSMSession.PROBE_OK_TTL_MS; }
     else { cfg.token.value = null; cfg.token.expiry = 0; }
     return { state };
@@ -4674,7 +4671,7 @@ async function one360Fetch(dbId, payload, host = ONE360_HOST, version = '453') {
   }
   // ensureSession 직후 세션이 끊긴 희박한 경우 1회 재확보 + 재시도.
   if (r.type === 'opaqueredirect' || r.status === 0
-      || r.status === 400 || r.status === 401 || r.status === 403 || r.status === 405) {
+      || r.status === 401 || r.status === 403) {
     // 낙관 캐시('probe-ok')가 거짓 통과하지 않도록 재확보 전에 즉시 폐기(안 하면 1단계가 또 통과→무한 재시도).
     window.CSMSession.invalidate('one360');
     if (await window.CSMSession.ensureSession('one360')) {
@@ -4707,18 +4704,9 @@ async function one360Fetch(dbId, payload, host = ONE360_HOST, version = '453') {
 
 // ── ONE360 조회 래퍼 (background 핸들러 로직을 popup으로 이식. 반환 형태 {ok,...} 유지) ──
 async function one360GetAccount(crmId) {
-  // 고객사당 1회: CRM→accountId 매핑은 사실상 불변 → 같은 crmId면 캐시 반환(ONE360 조회 0회).
-  // 세 탭(Contract/cACV/Consumption)이 공유. 고객사 변경 시 _accountIdCache=null로 무효화됨.
-  if (_accountIdCache && _accountIdCache.crmId === crmId) {
-    return { ok: true, account: _accountIdCache.account };
-  }
+  if (_accountIdCache && _accountIdCache.crmId === crmId) return { ok: true, account: _accountIdCache.account };
   const paddedId = String(crmId).replace(/^0+/, '').padStart(10, '0');
-  const payload = {
-    columns: ['SAPViewTopParent', 'CRMAccountName_title', 'CRMAccountID'],
-    filters: one360FilterBlock([{ column: 'CRMAccountID', values: [paddedId] }]),
-    sortSteps: [], parameterValues: one360Params(), offset: 0, limit: 1,
-  };
-  const rows = await one360Fetch('cc604004-e0ba-427c-828f-4898564b2987', payload);
+  const rows = await one360ProfileRows('account', { accountId: paddedId });
   if (!rows.length) throw new Error(`CRM ${crmId} not found (padded: ${paddedId})`);
   const v = rows[0].values;
   const account = { accountId: v.CRMAccountID, customerName: v.CRMAccountName_title, guAccountId: v.SAPViewTopParent };
@@ -4727,110 +4715,36 @@ async function one360GetAccount(crmId) {
 }
 
 async function one360GetContract(accountId) {
-  const payload = {
-    columns: ['Account_ID', 'InitialOrder', 'Order', 'SalesDocumentType', 'Item_Past_Current_Future',
-              'Status', 'Contract_Start_Date_Item_', 'Contract_End_Date_Item_', 'MaterialID',
-              'Quantity', 'Sales_Doc_Type_value', 'Renewal_Type',
-              'Active_ACV_Restricted', 'TCV_Restricted', 'Sub_Solution_Area', 'Solution_Area_ID'],
-    filters: one360FilterBlock([
-      { column: 'Account_ID', values: [accountId] },
-      { column: 'Item_Past_Current_Future', values: ['Current', 'Future'] },
-    ]),
-    sortSteps: [
-      { column: 'InitialOrder', direction: 'ASC', alwaysApply: true, properties: {}, isDatablockSortStep: false },
-      { column: 'Order', direction: 'ASC', alwaysApply: true, properties: {}, isDatablockSortStep: false },
-      { column: 'Contract_Start_Date_Item_', direction: 'ASC', alwaysApply: true, properties: {}, isDatablockSortStep: false },
-    ],
-    parameterValues: one360Params(), offset: 0, limit: 500,
-  };
-  const rows = await one360Fetch('b00b40d0-317e-429b-8047-c590c7be7285', payload);
-  (rows || []).forEach(r => { r._saBucket = saBucketOf((r.values || r).Solution_Area_ID || ''); });
-  return { ok: true, rows: rows || [], fresh: rows._fresh === true };
+  const rows = await one360ProfileRows('contracts', { accountId, currency: 'EUR', saIds: null, periods: ['Current', 'Future'] });
+  rows.forEach(r => { r._saBucket = saBucketOf((r.values || r).Solution_Area_ID || ''); });
+  return { ok: true, rows, fresh: rows._fresh === true };
 }
 
 // ── ONE360 Opp 조회 (크롬 background.js ONE360_OPP 핸들러를 popup in-page로 이식) ──
 // Cloud + OnPrem + Service 3개 datablock 병렬 조회. background 메시지 경로 대신 one360Fetch 직접 호출.
 async function one360GetOpp(accountId) {
-  const OPP_V = '413';
-  const DRM = ['Upside', 'Committed', 'Probable', 'Booked/Won'];
-  const fetchOpp = (dbId, columns, drmColumn = 'DRMCategory') =>
-    one360Fetch(dbId, {
-      columns,
-      filters: one360FilterBlock([
-        { column: 'Account_ID', values: [accountId] },
-        { column: drmColumn, values: DRM },
-      ]),
-      sortSteps: [],
-      parameterValues: [
-        { parameter: 'RESPONSIBILITY_SCENARIO', values: ['381'], isNucleusParameterValue: true, nucleusParameterId: 'p_rs' },
-      ],
-      offset: 0, limit: 200,
-    }, ONE360_HOST, OPP_V);
-  const mapOpp = (rows, type) => {
-    const fresh = rows._fresh === true; // 평탄화 전에 비열거 _fresh 먼저 읽기
-    const items = (rows || []).map(r => ({ ...(r.values || r), _type: type }));
-    return { items, fresh };
-  };
+  const mapOpp = (rows, type) => ({ items: rows.map(r => ({ ...(r.values || r), _type: type })), fresh: rows._fresh === true });
   try {
-    const [cloud, onprem, service] = await Promise.all([
-      fetchOpp('6224a316-00d5-49c5-bc18-9940e4a6da1b',
-        ['Account_ID', 'OpportunityID', 'OpportunityDescription', 'OppStatus', 'DRMCategory',
-         'ClosingDateFactSource', 'Year_Quarter', 'Cloud_New_ACV_Financial_Restricted', 'OppOwner', 'SAP_MasterCode_title'])
-        .then(rows => mapOpp(rows, 'Cloud')),
-      fetchOpp('8c6c6bef-a588-4c45-8c9b-390beb27b216',
-        ['Account_ID', 'OpportunityID', 'OpportunityDescription', 'Sub_Solution_Area', 'OppStatus',
-         'DRMCategory', 'ClosingDate', 'Year_Quarter', 'RevenueUnweightedAfterSplit_MC_Financial_Restricted', 'Opp_Owner'])
-        .then(rows => mapOpp(rows, 'OnPrem')),
-      fetchOpp('8a8b0794-6edc-4ae7-961d-219e6c6a19ba',
-        ['Account_ID', 'Opportunity_ID', 'Opportunity_Description', 'Opp_Status', 'DRM_Category',
-         'Opportunity_Closing_Date', 'Year_Quarter_YYYY_Q_Q', 'Restricted_ACV_Travel_curr_', 'Opp_Owner'],
-        'DRM_Category')
-        .then(rows => mapOpp(rows, 'Service')),
+    const results = await Promise.all([
+      one360ProfileRows('oppCloud', { accountId, saIds: null, quarters: null }).then(rows => mapOpp(rows, 'Cloud')),
+      one360ProfileRows('oppOnprem', { accountId, saIds: null, quarters: null }).then(rows => mapOpp(rows, 'OnPrem')),
+      one360ProfileRows('oppService', { accountId, saIds: null, quarters: null }).then(rows => mapOpp(rows, 'Service')),
     ]);
-    const all = [...cloud.items, ...onprem.items, ...service.items];
-    const fresh = cloud.fresh || onprem.fresh || service.fresh;
-    return { ok: true, rows: all, fresh };
-  } catch (e) {
-    return { ok: false, error: e.message };
-  }
+    return { ok: true, rows: results.flatMap(r => r.items), fresh: results.some(r => r.fresh) };
+  } catch (e) { return { ok: false, error: e.message }; }
 }
 
 async function one360GetConsumption(accountId, guId) {
-  const payload = {
-    columns: ['Account_ID', 'Solution_Area', 'Solution_Area_ID', 'MetricID', 'MetricText',
-              '_Used_1CSW', '_Licensed', '_ActualMeasured', 'Metric_Status_Text', 'Unlimited_Entitlement_Flag'],
-    filters: one360FilterBlock([
-      { column: 'Account_ID', values: [accountId] },
-      { column: 'GU_Account', values: [guId] },
-      { column: 'Current_Record', values: ['X'] },
-      { column: 'Current_Record_Valid', values: ['Yes'] },
-    ]),
-    sortSteps: [{ column: 'MetricID', direction: 'ASC', alwaysApply: true, properties: {}, isDatablockSortStep: false }],
-    parameterValues: [{ parameter: 'RESPONSIBILITY_SCENARIO', values: ['381'], isNucleusParameterValue: true, nucleusParameterId: 'p_rs' }],
-    offset: 0, limit: 500,
-  };
-  const rows = await one360Fetch('3d52861e-19c1-4812-b474-263af39b8385', payload);
-  (rows || []).forEach(r => {
-    const saId = (r.values || r).Solution_Area_ID || '';
-    r._saBucket = saBucketOf(saId); r._saId = saId;
+  const rows = await one360ProfileRows('licenseSnapshot', { accountId, guAccountId: guId, saIds: null, metricId: null });
+  rows.forEach(r => {
+    const sa = (r.values || r).Solution_Area_ID || '';
+    r._saBucket = saBucketOf(sa); r._saId = sa;
   });
-  return { ok: true, rows: rows || [], fresh: rows._fresh === true };
+  return { ok: true, rows, fresh: rows._fresh === true };
 }
 
 async function one360GetConsumptionTrend(accountId, saId, metricId) {
-  const filterCols = [
-    { column: 'Account_ID', values: [accountId] },
-    { column: 'Solution_Area_ID', values: [saId] },
-  ];
-  if (metricId) filterCols.push({ column: 'MetricID', values: [metricId] });
-  const payload = {
-    columns: ['No_Utilized_Max_', 'No_Entitled_Max_', 'CalendarMonthYYYYMM', 'MetricID'],
-    filters: one360FilterBlock(filterCols),
-    sortSteps: [{ column: 'CalendarMonthYYYYMM', direction: 'ASC', alwaysApply: true, properties: {}, isDatablockSortStep: false }],
-    parameterValues: [{ parameter: 'RESPONSIBILITY_SCENARIO', values: ['381'], isNucleusParameterValue: true, nucleusParameterId: 'p_rs' }],
-    offset: 0, limit: 500,
-  };
-  const rows = await one360Fetch('3d52861e-19c1-4812-b474-263af39b8385', payload, ONE360_HOST, '456');
+  const rows = await one360ProfileRows('licenseTrend', { accountId, saIds: saId ? [saId] : null, metricId: metricId == null ? null : metricId });
   return { ok: true, rows };
 }
 
@@ -4884,24 +4798,8 @@ async function one360GetRoyalty(crmId, months = 6) {
 }
 
 async function one360GetCACV(accountId, saFilter, year) {
-  const filterConditions = [{ column: 'Account_ID', values: [accountId] }];
-  if (saFilter.length > 0 && !(saFilter.includes('BDC') && saFilter.includes('BTP'))) {
-    saFilter.forEach(sa => {
-      const saKey = sa === 'BDC' ? `SADA.${year}` : (sa === 'BTP' ? `SABTP.${year}` : sa);
-      filterConditions.push({ column: 'Solution_Area_ID', operator: 'IN', values: [saKey] });
-    });
-  }
-  const payload = {
-    columns: ['Month', 'Logical_Product_ID', 'Solution_Area_ID', 'Monthly_CACV_EUR_Budget_Current_Year_Financial_Restricted'],
-    filters: one360FilterBlock(filterConditions),
-    sortSteps: [{ column: 'Month', direction: 'DESC', alwaysApply: true, properties: {}, isDatablockSortStep: false }],
-    parameterValues: [{ parameter: 'RESPONSIBILITY_SCENARIO', values: ['381'], isNucleusParameterValue: true, nucleusParameterId: 'p_rs' }],
-    offset: 0, limit: 500,
-  };
-  // cACV datablock version: 'latest' alias가 404로 깨져(2026-11-12 확인) 숫자 버전 453 사용.
-  // (datablock e83fabf4·컬럼 변경 없음, latest alias만 깨진 것. 453/456/513 모두 정상.)
-  const rows = await one360Fetch('e83fabf4-5ce6-4de4-856c-fadc14f5d1be', payload, ONE360_HOST, '453');
-  (rows || []).forEach(r => { r._saBucket = saBucketOf((r.values || r).Solution_Area_ID || ''); });
+  const rows = await one360ProfileRows('cacv', { accountId, currency: 'EUR', saIds: one360ProfileSaIds(saFilter, year), year });
+  rows.forEach(r => { r._saBucket = saBucketOf((r.values || r).Solution_Area_ID || ''); });
   return { ok: true, rows, fresh: rows._fresh === true };
 }
 
@@ -5483,9 +5381,9 @@ function aiEur(n) {
 
 // AI360 1개 datablock 조회(in-page). rows 배열 반환(실패 시 throw — loadAI360이 allSettled로 흡수).
 async function one360GetAI360(which, crmId) {
-  const req = self.AI360Payload.buildAI360Request(which, crmId);
-  const rows = await one360Fetch(req.datablockId, req.payload, 'one360.for.sap', req.version);
-  return rows;
+  const key = ONE360_AI_PROFILE_KEYS[which];
+  if (!key) throw new Error(`Unknown AI360 section: ${which}`);
+  return await one360ProfileRows(key, { accountId: crmId, currency: 'EUR' });
 }
 
 async function loadAI360() {

@@ -4,6 +4,8 @@
 // 실행: node __tests__/ai360-payload.test.js
 
 const P = require('../ai360-payload');
+const Compat = require('../one360-datablock-compat');
+const PROFILE_KEYS = { activeAcv: 'aiActiveAcv', consumedAcv: 'aiConsumedAcv', usage: 'aiUsage', unitsCharged: 'aiUnitsCharged', adoption: 'aiAdoption', contracts: 'aiContracts' };
 const fsmod = require('fs');
 const path = require('path');
 
@@ -21,13 +23,13 @@ assert('207184 → 0000207184', P.padCrm('207184') === PADDED);
 assert('0000207184 유지', P.padCrm('0000207184') === PADDED);
 assert('숫자 입력도 패딩', P.padCrm(207184) === PADDED);
 
-console.log('[2] 6개 datablock version 513');
+console.log('[2] 6개 datablock의 검증된 profile version/limit');
 const WHICH = ['activeAcv', 'consumedAcv', 'usage', 'unitsCharged', 'adoption', 'contracts'];
 WHICH.forEach(w => {
   const req = P.buildAI360Request(w, CRM);
-  assert(`${w} version 513`, req.version === '513');
+  assert(`${w} verified version`, req.version === Compat.getProfile(PROFILE_KEYS[w]).request.version);
   assert(`${w} datablockId 존재`, typeof req.datablockId === 'string' && req.datablockId.length > 10);
-  assert(`${w} limit 500`, req.payload.limit === 500);
+  assert(`${w} verified limit`, req.payload.limit === Compat.getProfile(PROFILE_KEYS[w]).request.payload.limit);
 });
 
 console.log('[3] datablock id 정확값');
@@ -82,13 +84,13 @@ console.log('[7] unitsCharged — SOLUTION_AREA_ID=SADA.2026');
   assert('SOLUTION_AREA_ID=SADA.2026', flat.includes('SOLUTION_AREA_ID') && flat.includes('SADA.2026'));
 }
 
-console.log('[8] adoption — params 빈 배열 + 계정 2필터');
+console.log('[8] adoption — params 빈 배열 + CRM 단일고객 필터');
 {
   const req = P.buildAI360Request('adoption', CRM);
   assert('parameterValues 빈 배열', Array.isArray(req.payload.parameterValues) && req.payload.parameterValues.length === 0);
   const flat = JSON.stringify(req.payload.filters);
   assert('account_reference_crm_account_id 필터', flat.includes('account_reference_crm_account_id'));
-  assert('account_reference_sap_top_view_parent_id 필터', flat.includes('account_reference_sap_top_view_parent_id'));
+  assert('GU 필터로 CRM 단일고객 범위를 제한하지 않음', !flat.includes('account_reference_sap_top_view_parent_id'));
   assert('계정 필터값 = 패딩 crmId', flat.includes(PADDED));
 }
 
@@ -127,10 +129,10 @@ console.log('[12] sidepanel.js 소스 가드');
 assert('loadAI360 정의', /function\s+loadAI360\s*\(/.test(sp));
 assert('renderAI360 정의', /function\s+renderAI360\s*\(/.test(sp));
 assert('one360GetAI360 정의', /function\s+one360GetAI360\s*\(/.test(sp));
-assert('one360GetAI360이 one360Fetch 호출(in-page)', /one360GetAI360[\s\S]{0,300}one360Fetch\(/.test(sp));
+assert('one360GetAI360이 검증된 profile bridge 호출(in-page)', /one360GetAI360[\s\S]{0,300}one360ProfileRows\(/.test(sp));
 assert('AI360용 background sendMessage 미사용', !/ONE360_AI360/.test(sp));
 assert('AI360_WHICH 6요소', /AI360_WHICH\s*=\s*\[[^\]]*activeAcv[^\]]*consumedAcv[^\]]*usage[^\]]*unitsCharged[^\]]*adoption[^\]]*contracts/.test(sp));
-assert('self.AI360Payload.buildAI360Request 사용', /self\.AI360Payload\.buildAI360Request/.test(sp));
+assert('공유 verified profile executor 사용', /self\.One360DatablockCompat\.fetchRows/.test(sp));
 assert("resetRootPanel('ai360' 호출", /resetRootPanel\('ai360'/.test(sp));
 // 🚨 renderCurrentPanel이 group==='ai360'을 #ai360Tab 컨테이너로 매핑해야 로딩 메시지가 교체된다.
 //    이 분기가 없으면 container=undefined → 로딩 메시지가 안 사라지고 내용도 안 그려짐(v2.5.2 수정).
