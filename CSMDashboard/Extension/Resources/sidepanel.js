@@ -4533,8 +4533,8 @@ function one360ProfileRows(profileKey, context) {
 }
 function one360ProfileSaIds(saFilter, year) {
   if (!Array.isArray(saFilter) || !saFilter.length || (saFilter.includes('BDC') && saFilter.includes('BTP'))) return null;
-  const y = year || new Date().getFullYear();
-  return saFilter.map(sa => sa === 'BDC' ? `SADA.${y}` : sa === 'BTP' ? `SABTP.${y}` : sa);
+  return saFilter.flatMap(sa => sa === 'BDC' ? self.One360DatablockCompat.resolveSaIds('bdc')
+    : sa === 'BTP' ? self.One360DatablockCompat.resolveSaIds('btp') : [sa]);
 }
 const ONE360_AI_PROFILE_KEYS = {
   activeAcv: 'aiActiveAcv', consumedAcv: 'aiConsumedAcv', usage: 'aiUsage',

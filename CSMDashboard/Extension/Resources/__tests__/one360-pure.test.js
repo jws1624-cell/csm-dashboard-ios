@@ -138,4 +138,18 @@ test('최신월 선택', () => {
 });
 test('빈 → null', () => assert.strictEqual(latestTrendPoint({rows:[]}), null));
 
+// Historical report years must retain the currently verified SA taxonomy.
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const Compat = require('../one360-datablock-compat');
+const source = fs.readFileSync(path.join(__dirname, '../sidepanel.js'), 'utf8');
+const saStart = source.indexOf('function one360ProfileSaIds(');
+const saEnd = source.indexOf('const ONE360_AI_PROFILE_KEYS', saStart);
+const ctx = vm.createContext({ self: { One360DatablockCompat: Compat }, Date });
+vm.runInContext(source.slice(saStart, saEnd), ctx);
+test('2025 cACV BDC uses verified current taxonomy', () => assert.deepStrictEqual(Array.from(ctx.one360ProfileSaIds(['BDC'], 2025)), Compat.resolveSaIds('bdc')));
+test('2025 cACV BTP uses verified current taxonomy', () => assert.deepStrictEqual(Array.from(ctx.one360ProfileSaIds(['BTP'], 2025)), Compat.resolveSaIds('btp')));
+test('all-SA selection retains unrestricted request', () => assert.strictEqual(ctx.one360ProfileSaIds(['BDC', 'BTP'], 2025), null));
+
 console.log(`\n✅ 전체 ${pass}개 테스트 통과`);
