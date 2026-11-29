@@ -142,6 +142,9 @@
       if (context.isGuMode && raw.GLOBAL_ULTIMATE_ID && expected && pad(raw.GLOBAL_ULTIMATE_ID) !== pad(expected)) {
         throw fail('ONE360_SCOPE_MISMATCH', name + ' response GU does not match request');
       }
+      if (context.metricId != null && raw.METRIC_ID != null && String(raw.METRIC_ID) !== String(context.metricId)) {
+        throw fail('ONE360_SCOPE_MISMATCH', name + ' response metric does not match request');
+      }
       var values = Object.assign({}, raw);
       var labels = Object.assign({}, row.labels || {});
       Object.keys(p.aliases || {}).forEach(function (legacy) {
@@ -172,8 +175,8 @@
           values._Used_1CSW = raw.UTILIZATION_PERCENTAGE == null ? null : Number(raw.UTILIZATION_PERCENTAGE) / 100;
         }
       }
-      if (name === 'licenseTrend' && has(raw, 'CALENDAR_MONTH')) {
-        var month = String(raw.CALENDAR_MONTH);
+      if (name === 'licenseTrend') {
+        var month = String(raw['year-month']);
         if (/^\d{6}$/.test(month)) values.CalendarMonthYYYYMM = month.slice(0, 4) + '-' + month.slice(4, 6) + '-01';
         else if (/^\d{4}-\d{2}(?:-\d{2})?$/.test(month)) values.CalendarMonthYYYYMM = month;
         else throw fail('ONE360_SCHEMA_MISMATCH', name + ' unrecognized calendar month');

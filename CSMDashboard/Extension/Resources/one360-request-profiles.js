@@ -704,7 +704,7 @@
       "request": {
         "appId": "a65523c8-ea3d-4cfb-ada1-7aa8c137998b",
         "host": "one360.for.sap",
-        "datablockId": "37e52f92-f27d-432e-bca0-6c33e3871649",
+        "datablockId": "20c1a073-4050-4fc5-b583-a6f910cc8726",
         "version": "546",
         "payload": {
           "filters": [
@@ -730,24 +730,10 @@
                   "nucleusFilterId": "nucleus_id_0"
                 },
                 {
-                  "column": "SOLUTION_AREA_KEY",
-                  "operator": "IN",
-                  "values": [
-                    "SADA.2026",
-                    "SABTP.2026"
-                  ],
-                  "isFilledFromContext": true,
-                  "filterBlockId": "runtimeFilterBlock",
-                  "isDatablockFilter": false,
-                  "connectionOperator": "AND",
-                  "isNucleusFilter": true,
-                  "nucleusFilterId": "nucleus_id_1"
-                },
-                {
                   "column": "METRIC_ID",
                   "operator": "IN",
                   "values": [
-                    "CH110"
+                    "CH19"
                   ],
                   "isFilledFromContext": true,
                   "filterBlockId": "runtimeFilterBlock",
@@ -764,7 +750,7 @@
           "sortSteps": [
             {
               "alwaysApply": false,
-              "column": "CALENDAR_MONTH",
+              "column": "year-month",
               "direction": "ASC",
               "isDatablockSortStep": false,
               "properties": {}
@@ -801,54 +787,41 @@
           "limit": 24,
           "offset": 0,
           "columns": [
-            "NO_MEASURED_MAX",
+            "NO_UTILIZED_MAX",
             "NO_ENTITLED_MAX",
-            "CALENDAR_MONTH",
+            "year-month",
             "CUSTOMER_ID",
-            "METRIC_ID",
-            "SOLUTION_AREA_KEY",
-            "SUB_SOLUTION_AREA_KEY",
-            "NO_UTILIZED",
-            "NO_ENTITLED",
-            "NO_MEASURED"
+            "METRIC_ID"
           ]
         },
         "provenance": {
-          "harFile": "/Users/woosuk/Downloads/btp2.har",
-          "originalUrl": "https://one360.for.sap/api/datablocks/v1/apps/a65523c8-ea3d-4cfb-ada1-7aa8c137998b/datablocks/37e52f92-f27d-432e-bca0-6c33e3871649/fetch-data?version=539",
-          "startedDateTime": "2026-11-24T09:52:58.152Z",
-          "alterations": [
-            "account literal",
-            "version546",
-            "limit/metadata identity columns"
-          ],
-          "extraSource": "cache-screens/e688a3dd-8008-42a0-8ae0-0e3d5a6a8548.json#licenseconsumptiontrendchart-30",
-          "extraAlteration": "Fields-only projection toexactcurrentchart30 utilized/measured/entitled columns"
+          "source": "screen e688a3dd / licenseconsumptiontrendchart-24 Monthly",
+          "validatedAt": "2026-11-30",
+          "projection": "shown monthly maxima plus customer/metric identity; daily REPORT_DATE/NO_UTILIZED omitted to preserve month aggregation"
         }
       },
       "aliases": {
         "Account_ID": "CUSTOMER_ID",
         "MetricID": "METRIC_ID",
-        "No_Utilized_Max_": "NO_UTILIZED",
-        "No_Entitled_Max_": "NO_ENTITLED",
-        "CalendarMonthYYYYMM": "CALENDAR_MONTH"
+        "No_Utilized_Max_": "NO_UTILIZED_MAX",
+        "No_Entitled_Max_": "NO_ENTITLED_MAX",
+        "CalendarMonthYYYYMM": "year-month"
       },
       "requiredFields": [
         "CUSTOMER_ID",
         "METRIC_ID",
-        "NO_UTILIZED",
-        "NO_ENTITLED",
-        "CALENDAR_MONTH",
-        "SOLUTION_AREA_KEY"
+        "NO_UTILIZED_MAX",
+        "NO_ENTITLED_MAX",
+        "year-month"
       ],
-      "responseSaField": "SOLUTION_AREA_KEY",
+      "responseSaField": null,
       "requiredGuFields": [
         "GLOBAL_ULTIMATE_ID"
       ],
       "requiresAccount": true,
       "allowGu": false,
       "allowAllSa": true,
-      "allowAllMetrics": true,
+      "allowAllMetrics": false,
       "paginate": true,
       "pageSize": 24,
       "paginationVerified": true,
@@ -858,21 +831,10 @@
       "unavailableRequiredFields": [],
       "unknownMetadataFields": [],
       "provenance": {
-        "label": "license-public-utilized-trend",
-        "requestEvidence": {
-          "harFile": "/Users/woosuk/Downloads/btp2.har",
-          "originalUrl": "https://one360.for.sap/api/datablocks/v1/apps/a65523c8-ea3d-4cfb-ada1-7aa8c137998b/datablocks/37e52f92-f27d-432e-bca0-6c33e3871649/fetch-data?version=539",
-          "startedDateTime": "2026-11-24T09:52:58.152Z",
-          "alterations": [
-            "account literal",
-            "version546",
-            "limit/metadata identity columns"
-          ],
-          "extraSource": "cache-screens/e688a3dd-8008-42a0-8ae0-0e3d5a6a8548.json#licenseconsumptiontrendchart-30",
-          "extraAlteration": "Fields-only projection toexactcurrentchart30 utilized/measured/entitled columns"
-        },
-        "metadataOnly": false,
-        "dataVerifiedAt": "2026-11-28T19:02:21.559Z"
+        "label": "license-public-monthly-max-trend",
+        "source": "screen e688a3dd / licenseconsumptiontrendchart-24",
+        "dataVerifiedAt": "2026-11-30",
+        "screenComparison": "LG Innotek June utilized 18123 / entitled 48089; 10 months Feb-Nov; Samsung CH19 13 months"
       },
       "semanticVerified": true
     },
