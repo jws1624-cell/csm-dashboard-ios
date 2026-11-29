@@ -36,6 +36,7 @@ function context(overrides = {}) {
     fetch: async (url, options = {}) => {
       calls.push({ url, options });
       if (url.includes('xmlhttp.do')) return response(200, { isValid: true });
+      if (url.includes('sysparm_fields=priority')) return response(200, { result: { priority: { value: '2', display_value: '2 - High' } } });
       return response(200, { result: { number: 'ESC1552626', sys_id: 'a'.repeat(32) } });
     },
     document: {
@@ -51,7 +52,7 @@ function context(overrides = {}) {
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'mcc-core.js'), 'utf8'), ctx);
   for (const name of ['getStr', 'getReferenceId', 'isSessionBreakStatus', 'itsmRequest', 'parseMccValidation', 'getMccRecord',
-    'ensureMccCaseDetail', 'buildMccEvidence', 'generateMccFields', 'parseMccFields', 'stripHtml', 'fillMccForm', 'submitMcc', 'uploadAttachment']) {
+    'ensureMccCaseDetail', 'buildMccEvidence', 'generateMccFields', 'configureMccActions', 'parseMccFields', 'stripHtml', 'fillMccForm', 'submitMcc', 'uploadAttachment']) {
     vm.runInContext(production(name), ctx);
   }
   return { ctx, calls, notices, elements, storage, setToken: value => { token = value; } };
@@ -187,7 +188,7 @@ async function test(name, run) { await run(); passed++; process.stdout.write('  
     ctx.document.getElementById('mccSpeedup').checked = true;
     ctx.document.getElementById('mccVeryHigh').checked = true;
     await ctx.submitMcc({ ...sample }, { remove() {} });
-    const variables = JSON.parse(calls[2].options.body).variables;
+    const variables = JSON.parse(calls.find(call => call.options.method === 'POST').options.body).variables;
     assert.equal(variables.assign_processor, 'true');
     assert.equal(variables.speed_up, 'true'); assert.equal(variables.raise_priority_to_very_high, 'true');
   });
@@ -257,6 +258,32 @@ async function test(name, run) { await run(); passed++; process.stdout.write('  
     await ctx.submitMcc(c, { remove() { throw new Error('Popup already gone'); } });
     assert.equal(c.mcc_escalated, true); assert.equal(c._mccSubmissionUnknown, undefined);
     assert.equal(storage['mccSubmit:' + sample.sys_id].status, 'submitted');
+  });
+  await test('draft review disables and clears VH only for raw priority 1; High 2 remains eligible', () => {
+    const { ctx, elements } = context();
+    ctx.document.getElementById('mccVeryHigh').checked = true;
+    ctx.configureMccActions({ priority_code: '1' });
+    assert.equal(elements.get('mccVeryHigh').disabled, true);
+    assert.equal(elements.get('mccVeryHigh').checked, false);
+    ctx.configureMccActions({ priority_code: '2' });
+    assert.equal(elements.get('mccVeryHigh').disabled, false);
+    elements.get('mccVeryHigh').checked = true;
+    ctx.configureMccActions({ priority_code: '2' });
+    assert.equal(elements.get('mccVeryHigh').checked, true);
+  });
+  await test('priority becoming Very High before POST requires review and preserves the approved action', async () => {
+    let posts = 0;
+    const { ctx, notices, elements, storage } = context({ fetch: async (url, options) => {
+      if (options.method === 'POST') posts++;
+      return response(200, { result: { priority: { value: '1', display_value: '1 - Very High' } } });
+    } });
+    ctx.document.getElementById('mccVeryHigh').checked = true;
+    const c = { ...sample, priority_code: '2', priority: '2 - High' };
+    await ctx.submitMcc(c, { remove() {} });
+    assert.equal(posts, 0); assert.equal(c.priority_code, '1');
+    assert.equal(elements.get('mccVeryHigh').checked, true);
+    assert.equal(storage['mccSubmit:' + sample.sys_id], undefined);
+    assert.ok(notices.some(n => /already Very High.*review/i.test(n[0])));
   });
   process.stdout.write(`PASS: ${passed} MCC popup production-source tests\n`);
 })().catch(error => { console.error(error); process.exitCode = 1; });

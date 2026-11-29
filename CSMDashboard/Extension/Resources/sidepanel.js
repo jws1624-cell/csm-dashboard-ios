@@ -2882,6 +2882,14 @@ async function generateMccFields(c) {
   return parseMccFields(data.fields || data.insight, c);
 }
 
+function configureMccActions(c) {
+  const checkbox = document.getElementById('mccVeryHigh');
+  const alreadyVeryHigh = String(c.priority_code || c._detail?.priority?.value || '') === '1';
+  checkbox.disabled = alreadyVeryHigh;
+  checkbox.title = alreadyVeryHigh ? 'The case is already Very High' : '';
+  if (alreadyVeryHigh) checkbox.checked = false;
+}
+
 async function openMccModal() {
   if (!selectedCase) return;
   const c = selectedCase;
@@ -2979,6 +2987,7 @@ async function openMccModal() {
   }
 
   if (cancelled) return;
+  configureMccActions(c);
   document.getElementById('mccGenerating').classList.add('hidden');
   document.getElementById('mccForm').classList.remove('hidden');
   document.getElementById('mccFooter').classList.remove('hidden');
@@ -3075,6 +3084,15 @@ async function submitMcc(c, backdrop) {
     if (saved) {
       c._mccSubmissionUnknown = saved.status !== 'submitted';
       throw new Error(`MCC submission is already recorded${saved.number ? `: ${saved.number}` : ' or its result is unknown'}. Check this case in ITSM before submitting again.`);
+    }
+    if (actions.veryHigh) {
+      const current = await itsmRequest(`/api/now/table/sn_customerservice_case/${c.sys_id}?sysparm_fields=priority&sysparm_display_value=all`, { signal });
+      const priority = (await current.json()).result?.priority;
+      const rawPriority = typeof priority === 'object' && priority !== null ? priority.value : priority;
+      if (!/^[1-4]$/.test(String(rawPriority || ''))) throw new Error('Current case priority is unavailable. Reopen the draft and review before submitting.');
+      c.priority_code = String(rawPriority); c.priority = getStr(priority);
+      checkContext();
+      if (c.priority_code === '1') throw new Error('The case is already Very High. Reopen the draft to review its actions before submission.');
     }
     let accountSysId = getReferenceId(c.account_sys_id);
     if (!accountSysId) {
