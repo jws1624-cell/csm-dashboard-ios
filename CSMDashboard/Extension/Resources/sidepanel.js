@@ -645,14 +645,17 @@ function getStr(v) {
   return (v && typeof v === 'object') ? (v.display_value || v.value || '') : (v || '');
 }
 
+function getReferenceId(reference) {
+  const value = typeof reference === 'object' && reference !== null
+    ? reference.value || (reference.link || '').split('/').pop() : reference;
+  return typeof value === 'string' && /^[a-f0-9]{32}$/i.test(value) ? value : '';
+}
+
 function normalizeCase(c) {
   const component = getStr(c.u_app_component);
   const createdOn = getStr(c.sys_created_on);
-  // account sys_id 추출 — account가 객체면 link에서, display_value만 있으면 별도 조회 필요
-  let accountSysId = '';
-  if (typeof c.account === 'object' && c.account?.link) {
-    accountSysId = c.account.link.split('/').pop() || '';
-  }
+  // Account references may return a raw value or a link; never guess from a name.
+  const accountSysId = getReferenceId(c.account);
   return {
     sys_id: getStr(c.sys_id),
     number: getStr(c.number),
@@ -881,6 +884,46 @@ function isSessionBreakStatus(response) {
   return response.type === 'opaqueredirect' || response.status === 0
     || response.status === 400 || response.status === 401
     || response.status === 403 || response.status === 405;
+}
+
+// Popup requests share the existing Safari SessionManager, including POST/upload.
+// Only an explicit authentication rejection can retry a write. An ambiguous response
+// or network failure may have created a record already and must not replay the POST.
+async function itsmRequest(path, options = {}, retried = false) {
+  options.signal?.throwIfAborted();
+  const manager = window.CSMSession;
+  let token = manager.getToken('itsm');
+  if (!token) {
+    if (!await manager.ensureSession('itsm')) throw new Error('ITSM session unavailable');
+    token = manager.getToken('itsm');
+    if (!token) throw new Error('ITSM session token unavailable');
+  }
+  const write = !['GET', 'HEAD'].includes((options.method || 'GET').toUpperCase());
+  options.signal?.throwIfAborted();
+  const { beforeSend, ...fetchOptions } = options;
+  if (beforeSend) beforeSend();
+  let response;
+  try {
+    response = await fetch(ITSM_BASE + path, {
+      ...fetchOptions,
+      credentials: 'include', redirect: 'manual',
+      headers: { Accept: 'application/json', ...options.headers, 'X-UserToken': token }
+    });
+  } catch (error) {
+    error.ambiguousWrite = write;
+    throw error;
+  }
+  const rejected = write ? [401, 403].includes(response.status) : isSessionBreakStatus(response);
+  if (rejected && !retried) {
+    manager.invalidate('itsm');
+    if (await manager.ensureSession('itsm')) return itsmRequest(path, options, true);
+  }
+  if (!response.ok || response.type === 'opaqueredirect' || response.status === 0) {
+    const error = new Error(`ITSM ${response.status}: ${(await response.text().catch(() => '')).slice(0, 200)}`);
+    error.ambiguousWrite = write && (response.status === 0 || response.status >= 500 || response.type === 'opaqueredirect');
+    throw error;
+  }
+  return response;
 }
 
 async function itsmFetch(path, _retried = false) {
@@ -2096,7 +2139,7 @@ async function openDetail(c) {
   requestAnimationFrame(() => panel.classList.add('open'));
 
   // 상세 단건 조회 (journal + 참조 필드) — 비동기, 완료 시 참조/타임라인 갱신
-  loadCaseDetail(c);
+  c._detailPromise = loadCaseDetail(c);
 }
 
 // 상세 단건 조회: 상태값 + journal + INC/KBA/SimCat 필드
@@ -2106,12 +2149,15 @@ async function loadCaseDetail(c) {
     const fields = [
       'sys_id','number','comments_and_work_notes','u_info_from_correction',
       'state','action_status','priority','assigned_to','account','u_app_component',
-      'correlation_id','correlation_display','u_bcp_link','u_simcat_link','knowledge','watch_list','active_escalation'
+      'correlation_id','correlation_display','u_bcp_link','u_simcat_link','knowledge','watch_list','active_escalation',
+      'description','business_impact','u_business_impact','assignment_group','sys_created_on',
+      'u_go_live_date','u_planned_close_date','u_planned_service_start_date'
     ].join(',');
     const data = await itsmFetch(
-      `/api/now/table/sn_customerservice_case/${c.sys_id}?sysparm_fields=${fields}&sysparm_display_value=true`
+      `/api/now/table/sn_customerservice_case/${c.sys_id}?sysparm_fields=${fields}&sysparm_display_value=all`
     );
     const rec = data?.result || {};
+    if (!getStr(rec.sys_id)) throw new Error('Case detail record is missing');
     const journal = getStr(rec.comments_and_work_notes);
 
     // 최신 상태값으로 selectedCase 갱신 + UI 반영
@@ -2122,6 +2168,14 @@ async function loadCaseDetail(c) {
     c.u_app_component = fresh.u_app_component;
     c.watch_list = fresh.watch_list;
     c.mcc_escalated = fresh.mcc_escalated;
+    c.account_sys_id = fresh.account_sys_id || c.account_sys_id;
+    c.account = fresh.account || c.account;
+    c.sys_created_on = fresh.sys_created_on || c.sys_created_on;
+    c._detail = rec;
+    c._journal = journal;
+    c._detailError = null;
+    // A slow response for a previously selected case must not repaint the new case.
+    if (!selectedCase || selectedCase.sys_id !== c.sys_id) return true;
     document.getElementById('detailState').textContent = c.state;
     document.getElementById('detailPriority').textContent = c.priority;
     document.getElementById('detailAssignee').textContent = c.assigned_to;
@@ -2137,9 +2191,6 @@ async function loadCaseDetail(c) {
         if (document.getElementById('accountList') === list) bindFavCaseEvents(list);
       }
     }
-
-    c._detail = rec;
-    c._journal = journal;
 
     // Favourite 케이스면 lastState에 저장 (다음 변경 감지용 스냅샷)
     if (isFavouriteCase(c.sys_id)) {
@@ -2171,12 +2222,17 @@ async function loadCaseDetail(c) {
     const lang = _uiLang;
     if (!_lastAiInsight || _lastAiLang !== lang) runAiInsight();
     // Timeline 은 AI 분석(runAiInsight) 이 생성. journal 원문은 _journal 에만 보관.
+    return true;
   } catch (e) {
+    c._detailError = e.message;
     console.warn('[CSM] 상세 조회 실패:', e.message);
-    document.getElementById('timelineEmpty').textContent = t('timelineLoadFailed') + ': ' + e.message;
-    document.getElementById('timelineEmpty').classList.remove('hidden');
+    if (selectedCase && selectedCase.sys_id === c.sys_id) {
+      document.getElementById('timelineEmpty').textContent = t('timelineLoadFailed') + ': ' + e.message;
+      document.getElementById('timelineEmpty').classList.remove('hidden');
+    }
+    return false;
   } finally {
-    document.getElementById('timelineBusy').classList.add('hidden');
+    if (selectedCase && selectedCase.sys_id === c.sys_id) document.getElementById('timelineBusy').classList.add('hidden');
   }
 }
 
@@ -2376,16 +2432,13 @@ async function loadAttachments(sysId) {
 }
 
 async function uploadAttachment(sysId, file) {
-  const gck = await getGck();
   const form = new FormData();
   form.append('table_name', 'sn_customerservice_case');
   form.append('table_sys_id', sysId);
   form.append('uploadFile', file, file.name);
 
-  const r = await fetch(`${ITSM_BASE}/api/now/attachment/upload`, {
+  const r = await itsmRequest('/api/now/attachment/upload', {
     method: 'POST',
-    credentials: 'include',
-    headers: { Accept: 'application/json', 'X-UserToken': gck },
     body: form
   });
 
@@ -2791,6 +2844,44 @@ async function searchWatchUsers(q) {
 }
 
 // ── MCC Escalation 모달 ───────────────────────────────────────────────
+const mccSubmissionsInFlight = new Set();
+
+async function ensureMccCaseDetail(c) {
+  if (!c._detailPromise && !c._detail) c._detailPromise = loadCaseDetail(c);
+  if (c._detailPromise) await c._detailPromise;
+  if (!selectedCase || selectedCase.sys_id !== c.sys_id) throw new Error('Selected case changed');
+  if (!c._detail || c._detailError) throw new Error(`MCC case detail unavailable: ${c._detailError || 'load failed'}`);
+  if (c.mcc_escalated) throw new Error('MCC escalation already exists for this case');
+}
+
+function buildMccEvidence(c) {
+  const detail = c._detail || {};
+  return {
+    caseNumber: c.number, shortDesc: c.short_description, state: c.state,
+    priority: c.priority, assignedTo: c.assigned_to, account: c.account,
+    component: c.u_app_component, journal: c._journal || '',
+    description: getStr(detail.description),
+    existingBusinessImpact: getStr(detail.business_impact) || getStr(detail.u_business_impact),
+    assignmentGroup: getStr(detail.assignment_group), createdAt: c.sys_created_on || getStr(detail.sys_created_on),
+    goLiveDate: getStr(detail.u_go_live_date), plannedCloseDate: getStr(detail.u_planned_close_date),
+    plannedServiceStartDate: getStr(detail.u_planned_service_start_date),
+    additionalContext: c._mccAdditionalContext || '',
+    requestedActions: MccCore.normalizeActions()
+  };
+}
+
+async function generateMccFields(c) {
+  await ensureMccCaseDetail(c);
+  const response = await fetch(getMccGenerateUrl(), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(buildMccEvidence(c))
+  });
+  const data = await response.json();
+  if (!response.ok || data.error) throw new Error(`MCC draft ${response.status}: ${data.error || 'generation failed'}`);
+  if (!selectedCase || selectedCase.sys_id !== c.sys_id) throw new Error('Selected case changed');
+  return parseMccFields(data.fields || data.insight, c);
+}
+
 async function openMccModal() {
   if (!selectedCase) return;
   const c = selectedCase;
@@ -2822,11 +2913,11 @@ async function openMccModal() {
             <textarea id="mccBi" rows="3"></textarea>
           </div>
           <div class="modal-field">
-            <label>Affected Business Process</label>
+            <label>Affected Business Process *</label>
             <textarea id="mccProcess" rows="2"></textarea>
           </div>
           <div class="modal-field">
-            <label>How They Are Affected</label>
+            <label>How They Are Affected *</label>
             <textarea id="mccAffected" rows="2"></textarea>
           </div>
           <div class="modal-field">
@@ -2843,9 +2934,9 @@ async function openMccModal() {
           </div>
           <div class="modal-options">
             <div class="modal-opt-label">${t('mccExpectedAction')}</div>
-            <label class="modal-opt-radio"><input type="radio" name="mccAction" id="mccAssignProcessor" value="assign_processor"> Assign Processor</label>
-            <label class="modal-opt-radio"><input type="radio" name="mccAction" id="mccSpeedup" value="speedup"> Speed Up</label>
-            <label class="modal-opt-radio"><input type="radio" name="mccAction" id="mccVeryHigh" value="very_high"> Raise Priority to Very High</label>
+            <label class="modal-opt-radio"><input type="checkbox" id="mccAssignProcessor" checked> Assign Processor</label>
+            <label class="modal-opt-radio"><input type="checkbox" id="mccSpeedup"> Speed Up</label>
+            <label class="modal-opt-radio"><input type="checkbox" id="mccVeryHigh"> Raise Priority to Very High</label>
           </div>
         </div>
       </div>
@@ -2856,7 +2947,12 @@ async function openMccModal() {
     </div>`;
   document.body.appendChild(backdrop);
   let cancelled = false;
-  const closeModal = () => { cancelled = true; backdrop.remove(); };
+  backdrop._mccAbortController = new AbortController();
+  const closeModal = () => {
+    cancelled = true;
+    backdrop._mccAbortController.abort(new Error('MCC modal closed'));
+    backdrop.remove();
+  };
 
   document.getElementById('mccClose').onclick = closeModal;
   document.getElementById('mccCancel')?.addEventListener('click', closeModal);
@@ -2864,42 +2960,22 @@ async function openMccModal() {
 
   // AI로 내용 생성
   try {
-    const r = await fetch(getMccGenerateUrl(), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        caseNumber: c.number,
-        shortDesc: c.short_description,
-        state: c.state,
-        priority: c.priority,
-        assignedTo: c.assigned_to,
-        account: c.account,
-        component: c.u_app_component,
-        journal: c._journal || ''
-      })
-    });
+    const fields = await generateMccFields(c);
     if (cancelled) return;
-    const data = await r.json();
-    if (cancelled) return;
-    const fields = parseMccFields(data.fields || data.insight || '', c);
     fillMccForm(fields);
-    // 상태 기반 기본값 고정: New → assign_processor, 나머지 → speedup
-    const defaultAction = c.state_code === '1' ? 'assign_processor' : 'speedup';
-    const radio = document.querySelector(`input[name="mccAction"][value="${defaultAction}"]`);
-    if (radio) radio.checked = true;
   } catch (e) {
     if (cancelled) return;
-    // AI 실패시 기본값
+    // Keep the error visible. Manual entry remains possible without invented impact/dates.
+    showToast(`MCC draft unavailable: ${e.message}`, 'error');
     fillMccForm({
       title: `[${c.priority}] ${c.number} — ${c.account}: ${c.short_description.slice(0, 80)}`,
-      businessImpact: `Customer ${c.account} is experiencing critical issues with ${c.u_app_component}. Immediate attention required.`,
+      businessImpact: '',
       affectedProcess: '',
       howAffected: '',
       dueDates: '',
       strategicInvolvement: '',
-      involvedParties: `SAP Support, ${c.assigned_to || 'Assigned Engineer'}`
+      involvedParties: c.assigned_to || ''
     });
-    document.querySelector(`input[name="mccAction"][value="${c.state_code === '1' ? 'assign_processor' : 'speedup'}"]`).checked = true;
   }
 
   if (cancelled) return;
@@ -2915,33 +2991,23 @@ function parseMccFields(data, c) {
   const json = typeof data === 'object' && data !== null ? data
     : (() => { try { return JSON.parse(data); } catch { return null; } })();
   if (json) {
-    return {
-      title: json.request_title || json.title || `[${c.priority}] ${c.number} — ${c.account}`,
-      businessImpact: json.business_impact || '',
-      affectedProcess: json.affected_business_process || '',
-      howAffected: json.how_they_are_affected || '',
-      dueDates: json.upcoming_due_dates || '',
-      strategicInvolvement: json.strategic_involvement || '',
-      involvedParties: json.already_involved_parties || ''
+    const validated = MccCore.validateFields({ ...json, request_title: json.request_title || json.title });
+    const fields = {
+      title: validated.request_title,
+      businessImpact: validated.business_impact,
+      affectedProcess: validated.affected_business_process,
+      howAffected: validated.how_they_are_affected,
+      dueDates: validated.upcoming,
+      strategicInvolvement: validated.strategic_involvement,
+      involvedParties: validated.already_involved_parties
     };
+    return fields;
   }
-  return {
-    title: `[${c.priority}] ${c.number} — ${c.account}: ${c.short_description.slice(0, 80)}`,
-    businessImpact: String(data || '').slice(0, 300),
-    affectedProcess: '', howAffected: '', dueDates: '',
-    strategicInvolvement: '',
-    involvedParties: `SAP Support, ${c.assigned_to || ''}`
-  };
+  throw new Error('MCC draft is not valid JSON');
 }
 
 function stripHtml(html) {
   return (html || '').replace(/<[^>]*>/g, '').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&').trim();
-}
-
-function defaultDueDate() {
-  const d = new Date();
-  d.setDate(d.getDate() + 7);
-  return d.toISOString().slice(0, 10); // YYYY-MM-DD
 }
 
 function fillMccForm(f) {
@@ -2949,158 +3015,146 @@ function fillMccForm(f) {
   document.getElementById('mccBi').value = stripHtml(f.businessImpact || '');
   document.getElementById('mccProcess').value = f.affectedProcess || '';
   document.getElementById('mccAffected').value = f.howAffected || '';
-  document.getElementById('mccDue').value = f.dueDates || defaultDueDate();
+  document.getElementById('mccDue').value = f.dueDates || '';
   document.getElementById('mccStrategic').value = f.strategicInvolvement || '';
   document.getElementById('mccParties').value = f.involvedParties || '';
+}
+
+function parseMccValidation(raw) {
+  return MccCore.assertPreflightResult(MccCore.parsePreflightAnswer(raw));
+}
+
+function getMccRecord(data) {
+  const result = data && data.result;
+  if (!result || typeof result.number !== 'string' || !/^(?:ESC|RITM)\d+$/i.test(result.number) || !getReferenceId(result.sys_id)) {
+    throw new Error('MCC submission response has no confirmed escalation identifiers');
+  }
+  return result;
 }
 
 async function submitMcc(c, backdrop) {
   const btn = document.getElementById('mccSubmit');
   btn.disabled = true;
   btn.textContent = t('mccSubmitting');
-
-  const selectedAction = document.querySelector('input[name="mccAction"]:checked')?.value || '';
-  const speedup = selectedAction === 'speedup';
-  const veryHigh = selectedAction === 'very_high';
-  const assignProcessor = selectedAction === 'assign_processor';
-  const fields = {
-    title: document.getElementById('mccTitle').value,
-    businessImpact: document.getElementById('mccBi').value,
-    affectedProcess: document.getElementById('mccProcess').value,
-    howAffected: document.getElementById('mccAffected').value,
-    dueDates: document.getElementById('mccDue').value,
-    strategicInvolvement: document.getElementById('mccStrategic').value,
-    involvedParties: document.getElementById('mccParties').value
+  let postStarted = false;
+  let ownsInFlight = false;
+  let persistedClaim = false;
+  let confirmedRecord = null;
+  const stateKey = `mccSubmit:${c.sys_id}`;
+  const signal = backdrop._mccAbortController?.signal;
+  const checkContext = () => {
+    signal?.throwIfAborted();
+    if (selectedCase && selectedCase.sys_id !== c.sys_id) throw new Error('Selected case changed');
   };
-
-  // MCC 제출 (직접 POST)
-  console.log('[CSM] MCC 제출 요청 - accountSysId:', c.account_sys_id, 'caseSysId:', c.sys_id);
-
-  (async () => {
-    try {
-      // accountSysId가 없으면 조회
-      let accSysId = c.account_sys_id;
-      if (!accSysId) {
-        try {
-          const r = await itsmFetch(
-            `/api/now/table/sn_customerservice_case?sysparm_query=number=${encodeURIComponent(c.number)}&sysparm_fields=account&sysparm_limit=1&sysparm_display_value=false`
-          );
-          const link = r?.result?.[0]?.account?.link || '';
-          accSysId = link.split('/').pop() || '';
-        } catch (e) {
-          console.warn('[CSM] accountSysId 조회 실패 (계속 진행):', e.message);
-        }
-      }
-
-      // MCC 검증
-      try {
-        const gck = await getGck();
-        const qs = new URLSearchParams({
-          sysparm_processor: 'SAP_MCC_SOS_RP_Utils',
-          sysparm_scope: 'x_sapda_mccsos_app',
-          sysparm_name: 'validateFormOnSubmission',
-          sysparm_account_id: accSysId || '',
-          sysparm_escalation_type: 'CIM_TBE_Request',
-          sysparm_u_escalation_solution_area: '1',
-          sysparm_case: c.sys_id,
-          sysparm_cases: '',
-          sysparm_is_this_a_business_down_situation: 'false',
-          sysparm_exclude_reference_link: 'true'
-        });
-        await fetch(`${ITSM_BASE}/xmlhttp.do?${qs}`, {
-          credentials: 'include',
-          headers: { Accept: 'application/json', 'X-UserToken': gck }
-        });
-      } catch (e) {
-        console.warn('[CSM] MCC 검증 실패 (계속 진행):', e.message);
-      }
-
-      // MCC 제출
-      const itemGuid = crypto.randomUUID();
-      const casePriority = (c.priority || '3').toString().charAt(0);
-      const body = {
-        sysparm_item_guid: itemGuid,
-        variables: {
-          u_escalation_type: 'CIM_TBE_Request',
-          case_s: c.sys_id,
-          u_customer_3: accSysId || '',
-          case_priority: casePriority,
-          u_escalation_solution_area: '1',
-          speed_up: speedup ? 'true' : 'false',
-          assign_processor: assignProcessor ? 'true' : 'false',
-          raise_priority_to_very_high: veryHigh ? 'true' : 'false',
-          is_this_a_business_down_situation: 'false',
-          expected_action: 'false',
-          role_allowed: 'Yes',
-          type_helper: '',
-          case_list: '',
-          request_description: '',
-          for_more_information: '<p></p>\n<p></p>',
-          affected_business_solution_and_system_landscape_of_customer: '',
-          u_install_base_items: '',
-          u_go_live_date: '',
-          u_planned_close_date: '',
-          u_planned_service_start_date: '',
-          license_contract_subscription_volume_per_year: '',
-          request_title: fields.title,
-          business_impact: fields.businessImpact,
-          affected_business_process: fields.affectedProcess,
-          how_they_are_affected: fields.howAffected,
-          upcoming: fields.dueDates,
-          strategic_involvement: fields.strategicInvolvement,
-          already_involved_parties: fields.involvedParties,
-        },
-        get_portal_messages: 'true',
-        sysparm_no_validation: 'true',
-        engagement_channel: 'sp',
-        referrer: null
-      };
-
-      const gck = await getGck();
-      const r = await fetch(`${ITSM_BASE}/api/sn_sc/v1/servicecatalog/items/${MCC_CATALOG_SYS_ID}/submit_producer`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          'X-UserToken': gck,
-          'X-Transaction-Source': `Interface=Web,Interface-Name=MCCSOS,Interface-Type=Service Portal,Interface-SysID=${MCC_PORTAL_ID}`
-        },
-        body: JSON.stringify(body)
-      });
-
-      if (r.status === 401) throw new Error('ITSM 세션 만료');
-      if (!r.ok) {
-        const txt = await r.text().catch(() => '');
-        throw new Error(`MCC 제출 ${r.status}: ${txt.slice(0, 200)}`);
-      }
-
-      const result = await r.json();
-      const ritm = result?.result?.number || result?.result?.sys_id || '';
-      if (!ritm || ritm === '-1') {
-        throw new Error(`MCC 제출 응답에 유효한 RITM 번호 없음`);
-      }
-
-      // 성공 처리
-      if (selectedCase && selectedCase.sys_id === c.sys_id) selectedCase.mcc_escalated = true;
-      const item = document.querySelector(`.case-item[data-sysid="${c.sys_id}"]`);
-      if (item && !item.querySelector('.mcc-badge')) {
-        const badges = item.querySelector('.case-badges');
-        const badge = document.createElement('span');
-        badge.className = 'mcc-badge';
-        badge.textContent = '⚡ MCC';
-        badges.insertBefore(badge, badges.querySelector('.watch-btn'));
-      }
-      backdrop.remove();
-      showToast(`${t('mccSuccess')}: ${ritm}`, 'success');
-
-    } catch (e) {
-      console.error('[CSM] MCC 제출 실패:', e);
-      btn.disabled = false;
-      btn.textContent = t('mccSubmit');
-      showToast(t('mccFailed') + ': ' + e.message, 'error');
+  try {
+    checkContext();
+    if (c._mccSubmissionUnknown) throw new Error('MCC submission result is unknown. Check this case in ITSM before submitting again.');
+    if (mccSubmissionsInFlight.has(c.sys_id)) throw new Error('MCC submission is already in progress for this case');
+    if (!getReferenceId(c.sys_id)) throw new Error('MCC case identifier is missing');
+    if (c.mcc_escalated) throw new Error('MCC escalation already exists for this case');
+    if (c._detailError) throw new Error(`MCC case detail unavailable: ${c._detailError}`);
+    mccSubmissionsInFlight.add(c.sys_id); ownsInFlight = true;
+    // Snapshot exactly the form the user reviewed, before any asynchronous request.
+    const fields = MccCore.validateFields({
+      request_title: document.getElementById('mccTitle').value,
+      business_impact: document.getElementById('mccBi').value,
+      affected_business_process: document.getElementById('mccProcess').value,
+      how_they_are_affected: document.getElementById('mccAffected').value,
+      upcoming: document.getElementById('mccDue').value,
+      strategic_involvement: document.getElementById('mccStrategic').value,
+      already_involved_parties: document.getElementById('mccParties').value
+    });
+    const actions = {
+      assignProcessor: document.getElementById('mccAssignProcessor').checked,
+      speedup: document.getElementById('mccSpeedup').checked,
+      veryHigh: document.getElementById('mccVeryHigh').checked
+    };
+    const evidence = buildMccEvidence(c);
+    const saved = (await browserAPI.storage.local.get(stateKey))[stateKey];
+    checkContext();
+    if (saved) {
+      c._mccSubmissionUnknown = saved.status !== 'submitted';
+      throw new Error(`MCC submission is already recorded${saved.number ? `: ${saved.number}` : ' or its result is unknown'}. Check this case in ITSM before submitting again.`);
     }
-  })();
+    let accountSysId = getReferenceId(c.account_sys_id);
+    if (!accountSysId) {
+      const response = await itsmRequest(`/api/now/table/sn_customerservice_case/${c.sys_id}?sysparm_fields=account&sysparm_display_value=false`, { signal });
+      accountSysId = getReferenceId((await response.json()).result?.account);
+    }
+    checkContext();
+    if (!accountSysId) throw new Error('MCC account identifier is missing');
+    const body = MccCore.buildSubmitPayload({ caseSysId: c.sys_id, accountSysId,
+      priority: c.priority_code || c.priority, fields, actions, dates: evidence });
+    const qs = new URLSearchParams({
+      sysparm_processor: 'SAP_MCC_SOS_RP_Utils', sysparm_scope: 'x_sapda_mccsos_app',
+      sysparm_name: 'validateFormOnSubmission', sysparm_account_id: accountSysId,
+      sysparm_escalation_type: 'CIM_TBE_Request', sysparm_u_escalation_solution_area: '1',
+      sysparm_case: c.sys_id, sysparm_cases: '',
+      sysparm_is_this_a_business_down_situation: 'false', sysparm_exclude_reference_link: 'true'
+    });
+    const existsQuery = new URLSearchParams({
+      sysparm_processor: 'SAP_MCC_SOS_RP_Utils', sysparm_scope: 'x_sapda_mccsos_app',
+      sysparm_name: 'escalation_exists_check', sysparm_case_id: c.sys_id,
+      sysparm_exclude_reference_link: 'true'
+    });
+    const exists = await itsmRequest(`/xmlhttp.do?${existsQuery}`, { signal });
+    parseMccValidation(await exists.text());
+    checkContext();
+    const validation = await itsmRequest(`/xmlhttp.do?${qs}`, { signal });
+    parseMccValidation(await validation.text());
+    checkContext();
+    // Persist before dispatch so closing/reopening Safari cannot replay an unknown POST.
+    await browserAPI.storage.local.set({ [stateKey]: { status: 'submitting', startedAt: Date.now() } });
+    persistedClaim = true;
+    checkContext();
+    const response = await itsmRequest(`/api/sn_sc/v1/servicecatalog/items/${MCC_CATALOG_SYS_ID}/submit_producer`, {
+      method: 'POST', signal,
+      beforeSend: () => { checkContext(); postStarted = true; },
+      headers: { 'Content-Type': 'application/json',
+        'X-Transaction-Source': `Interface=Web,Interface-Name=MCCSOS,Interface-Type=Service Portal,Interface-SysID=${MCC_PORTAL_ID}` },
+      body: JSON.stringify(body)
+    });
+    let record;
+    try { record = getMccRecord(await response.json()); }
+    catch (error) { error.ambiguousWrite = true; throw error; }
+    confirmedRecord = record;
+    c.mcc_escalated = true;
+    try {
+      await browserAPI.storage.local.set({ [stateKey]: { status: 'submitted', number: record.number, sysId: record.sys_id } });
+    } catch (error) { console.warn('[CSM] MCC receipt persistence failed; dispatch claim retained:', error); }
+    if (selectedCase && selectedCase.sys_id === c.sys_id) selectedCase.mcc_escalated = true;
+    const item = document.querySelector(`.case-item[data-sysid="${c.sys_id}"]`);
+    if (item && !item.querySelector('.mcc-badge')) {
+      const badges = item.querySelector('.case-badges');
+      const badge = document.createElement('span');
+      badge.className = 'mcc-badge'; badge.textContent = '⚡ MCC';
+      badges.insertBefore(badge, badges.querySelector('.watch-btn'));
+    }
+    backdrop.remove();
+    showToast(`${t('mccSuccess')}: ${record.number}`, 'success');
+  } catch (error) {
+    if (confirmedRecord) {
+      btn.disabled = true;
+      showToast(`${t('mccSuccess')}: ${confirmedRecord.number}`, 'success');
+      console.warn('[CSM] MCC submitted; result display failed:', error);
+      return;
+    }
+    if (postStarted) {
+      c._mccSubmissionUnknown = true;
+      try { await browserAPI.storage.local.set({ [stateKey]: { status: 'unknown', startedAt: Date.now() } }); }
+      catch (saveError) { console.warn('[CSM] MCC uncertain result persistence failed; dispatch claim retained:', saveError); }
+    } else if (persistedClaim) {
+      // An aborted modal/context check before dispatch is a known unsent request.
+      try { await browserAPI.storage.local.remove(stateKey); }
+      catch (saveError) { console.warn('[CSM] MCC unsent dispatch claim retained:', saveError); }
+    }
+    btn.disabled = !!c._mccSubmissionUnknown;
+    btn.textContent = t('mccSubmit');
+    showToast(`${t('mccFailed')}: ${error.message}${c._mccSubmissionUnknown ? ' Check the case in ITSM before retrying; the request may already exist.' : ''}`, 'error');
+    console.error('[CSM] MCC submission failed:', error);
+  } finally {
+    if (ownsInFlight) mccSubmissionsInFlight.delete(c.sys_id);
+  }
 }
 
 // ── 자동완성 ─────────────────────────────────────────────────────────
