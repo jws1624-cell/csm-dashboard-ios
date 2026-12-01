@@ -47,9 +47,9 @@ check('opportunity failures stay explicit', getter.includes('ok: false, error: e
 check('freshness retained across combined sources', getter.includes('results.some(r => r.fresh)'));
 
 // 라우팅 배선
-check('탭 클릭 디스패처에 opp→loadOpp', /_accountDetailTab === 'opp'\)\s*loadOpp\(\)/.test(js));
+check('탭 클릭 디스패처에 opp→loadDetailTab', /loadDetailTab\('opp'\)/.test(js));
 check('applyDetailTabVisibility set oppTab', /set\('oppTab',\s*hasAccount && tab === 'opp'\)/.test(js));
-check('캐시 무효화에 _oppAll 포함', /_contractAll = _oppAll = _cacvAll = _consumptionAll[^;]*= null/.test(js));
+check('캐시 무효화에 resetDetailContext 사용', /resetDetailContext\(\)/.test(js));
 
 console.log('[opp-pure] popup.html');
 check('data-tab="opp" 버튼', /data-tab="opp"/.test(html));

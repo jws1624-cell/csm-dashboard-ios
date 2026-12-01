@@ -138,9 +138,9 @@ assert("resetRootPanel('ai360' 호출", /resetRootPanel\('ai360'/.test(sp));
 //    이 분기가 없으면 container=undefined → 로딩 메시지가 안 사라지고 내용도 안 그려짐(v2.5.2 수정).
 assert("renderCurrentPanel group==='ai360' 컨테이너 매핑", /group === 'ai360'[\s\S]*?#ai360Tab \.overview-section-body/.test(sp));
 assert('aiVal/aiEur 헬퍼 정의', /function\s+aiVal\s*\(/.test(sp) && /function\s+aiEur\s*\(/.test(sp));
-assert('탭 클릭 디스패처 ai360→loadAI360', /_accountDetailTab === 'ai360'\)\s*loadAI360\(\)/.test(sp));
+assert('탭 클릭 디스패처 ai360→loadDetailTab', /loadDetailTab\('ai360'\)/.test(sp));
 assert("applyDetailTabVisibility set('ai360Tab'", /set\('ai360Tab',\s*hasAccount && tab === 'ai360'\)/.test(sp));
-assert('캐시 무효화 체인에 _ai360All 포함', /_consumptionAll = _ai360All = null/.test(sp));
+assert('캐시 무효화에 resetDetailContext 사용', /resetDetailContext\(\)/.test(sp));
 assert('_ai360All 상태변수 선언', /let\s+_ai360All\s*=\s*null/.test(sp));
 
 console.log('[13] popup.html 소스 가드');

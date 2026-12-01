@@ -499,6 +499,8 @@ let selectedCase = null;
 let myUserId = null;       // ITSM 로그인 사용자 sys_id
 let myUserName = null;     // 표시용
 let myEmail = null;        // watch_list 등록용
+let _myUserPromise = null; // loadMyUser in-flight guard(중복 조회 방지)
+let _searchGen = 0;        // doSearch 세대 번호 — await 후 "내가 최신 검색인가" 판정
 let _lastTargets = null;    // 마지막 조회 타겟([{crmId,name}]) — status 필터 변경 시 재조회용
 // ── ONE360 고객사 상세 상태 (Chrome 원본에서 포팅) ──
 let _selectedAccount = null;   // 선택된 단일 고객사 {crmId, name}. 복수 조회 시 null → 상세 탭 숨김
@@ -507,9 +509,12 @@ let _accountDetailTab = 'cases'; // 'contract' | 'cacv' | 'consumption' | 'cases
 // SA 필터(BDC/BTP/Other) 변경은 서버 재조회 없이 클라이언트 필터링으로 처리.
 // 구조: { rows, accountId, (guId,) crmId } / 로드 안 됐으면 null
 let _contractAll = null;
+let _contractReqSeq = 0;   // Contract 로드 요청 시퀀스(비동기 레이스 가드)
 let _oppAll = null;
 let _cacvAll = null;
+let _cacvReqSeq = 0;        // cACV 로드 요청 시퀀스(비동기 레이스 가드)
 let _consumptionAll = null;
+let _consumptionReqSeq = 0; // Consumption 로드 요청 시퀀스(비동기 레이스 가드)
 // Downtime 탭 캐시 — { crmId, rows } (rows=null=조회 실패). 전체 SA 1회 조회 후 Component 토글은 클라 필터.
 let _downtimeAll = null;
 let _downtimeReqSeq = 0;    // Downtime 로드 요청 시퀀스(비동기 레이스 가드)
@@ -1009,22 +1014,26 @@ async function itsmFetch(path, _retried = false) {
 // ── 내 계정 정보 ─────────────────────────────────────────────────────
 async function loadMyUser() {
   if (myUserId) return;
-  try {
-    // 현재 세션 사용자를 표준 API로 조회 (동적 gs.getUserName() 쿼리는 REST에서 차단됨)
-    const me = await itsmFetch('/api/now/ui/user/current_user');
-    const uid = me?.result?.user_sys_id || me?.result?.sys_id;
-    if (uid) {
-      const data = await itsmFetch(`/api/now/table/sys_user/${uid}?sysparm_fields=sys_id,name,email&sysparm_display_value=true`);
-      const u = data?.result;
-      if (u) {
-        myUserId = getStr(u.sys_id);
-        myUserName = getStr(u.name);
-        myEmail = getStr(u.email);
+  if (_myUserPromise) return _myUserPromise;  // in-flight 공유
+  _myUserPromise = (async () => {
+    try {
+      // 현재 세션 사용자를 표준 API로 조회 (동적 gs.getUserName() 쿼리는 REST에서 차단됨)
+      const me = await itsmFetch('/api/now/ui/user/current_user');
+      const uid = me?.result?.user_sys_id || me?.result?.sys_id;
+      if (uid) {
+        const data = await itsmFetch(`/api/now/table/sys_user/${uid}?sysparm_fields=sys_id,name,email&sysparm_display_value=true`);
+        const u = data?.result;
+        if (u) {
+          myUserId = getStr(u.sys_id);
+          myUserName = getStr(u.name);
+          myEmail = getStr(u.email);
+        }
       }
+    } catch (e) {
+      console.warn('내 사용자 정보 로드 실패:', e.message);
     }
-  } catch (e) {
-    console.warn('내 사용자 정보 로드 실패:', e.message);
-  }
+  })().finally(() => { _myUserPromise = null; });  // 실패 시 재시도 가능하도록 해제
+  return _myUserPromise;
 }
 
 // ── 고객사 데이터 ────────────────────────────────────────────────────
@@ -1831,6 +1840,7 @@ async function searchCaseDirectly(q) {
 
 async function doSearch(crmIds, overrideAccountName) {
   console.log('[CSM] doSearch 시작 crmIds=', crmIds);
+  const _myGen = ++_searchGen;  // 이 검색의 세대. await 뒤 _myGen !== _searchGen 이면 더 새 검색이 시작된 것.
   showView('loading');
   setProgress(t('sessionChecking')); // 세션 확보+customer_account 선조회 구간을 메움(1654의 itsmFetching 전까지 공백이던 자리)
   document.getElementById('resultCount').textContent = '';
@@ -1846,6 +1856,21 @@ async function doSearch(crmIds, overrideAccountName) {
     name: overrideAccountName || map[String(id).replace(/^0+/, '')] || map[id] || null,
     erpId: null  // ITSM customer_account 조회로 채움
   }));
+
+  // 1차 헤더 — ITSM await 이전에 로컬 맵 이름으로 선제 표시 (세대 가드 적용)
+  if (_myGen === _searchGen) {
+    const titleEl = document.getElementById('hdrTitle');
+    if (titleEl) {
+      if (targets.length === 1) {
+        const tg = targets[0];
+        const cleanName = tg.name ? tg.name.replace(/\s*\([^)]*\)\s*$/, '').trim() : null;
+        const crmStr = String(tg.crmId).replace(/^0+/, '');
+        titleEl.textContent = cleanName ? `${cleanName} (CRM:${crmStr})` : `CRM:${crmStr}`;
+      } else {
+        titleEl.textContent = targets.map(tg => tg.name || tg.crmId).join(', ');
+      }
+    }
+  }
 
   // korea-accounts.json에 없는 CRM ID → ITSM customer_account에서 name+erpId 조회
   await Promise.all(targets.map(async t => {
@@ -1886,9 +1911,7 @@ async function doSearch(crmIds, overrideAccountName) {
     const prevCrm = _selectedAccount && _selectedAccount.crmId;
     _selectedAccount = { crmId: finalTargets[0].crmId, name: finalTargets[0].name };
     if (prevCrm !== _selectedAccount.crmId) {
-      _contractAll = _oppAll = _cacvAll = _consumptionAll = _ai360All = null;
-      _downtimeAll = null; _downtimeFilter = null;
-      _accountIdCache = null;
+      resetDetailContext();
       // 축1 워밍업: 고객사 선택 시 ONE360 세션을 백그라운드로 미리 데운다(await 없이, 실패 무시).
       // 다음 Contract 탭 클릭 시 프로브 없이 즉시 조회. ITSM은 아래 itsmFetch가 lazy 확립.
       // _acquireChain 직렬화로 ITSM 뒤에 줄 서므로 활성탭 핑퐁 없음. 축2 캐시가 valid면 네트워크 0.
@@ -1896,9 +1919,7 @@ async function doSearch(crmIds, overrideAccountName) {
     }
   } else {
     _selectedAccount = null;
-    _contractAll = _oppAll = _cacvAll = _consumptionAll = _ai360All = null;
-    _downtimeAll = null; _downtimeFilter = null;
-    _accountIdCache = null;
+    resetDetailContext();
   }
   _accountDetailTab = 'cases';
 
@@ -1947,9 +1968,9 @@ async function doSearch(crmIds, overrideAccountName) {
     }
 
     setProgress('');
-    // 헤더에 고객사명 표시
+    // 헤더에 고객사명 표시 (세대 가드: 더 새 검색이 시작됐으면 덮어쓰기 금지)
     const titleEl = document.getElementById('hdrTitle');
-    if (titleEl) {
+    if (titleEl && _myGen === _searchGen) {
       if (finalTargets.length === 1) {
         const t = finalTargets[0];
         const cleanName = t.name ? t.name.replace(/\s*\([^)]*\)\s*$/, '').trim() : null;
@@ -3570,12 +3591,12 @@ async function init() {
       if (!_selectedAccount) return;
       _accountDetailTab = tab.dataset.tab;
       applyDetailTabVisibility();
-      if (_accountDetailTab === 'contract') loadContract();
-      else if (_accountDetailTab === 'opp') loadOpp();
-      else if (_accountDetailTab === 'cacv') loadCACV();
-      else if (_accountDetailTab === 'consumption') loadConsumption();
-      else if (_accountDetailTab === 'downtime') loadDowntime();
-      else if (_accountDetailTab === 'ai360') loadAI360();
+      if (_accountDetailTab === 'contract') loadDetailTab('contract');
+      else if (_accountDetailTab === 'opp') loadDetailTab('opp');
+      else if (_accountDetailTab === 'cacv') loadDetailTab('cacv');
+      else if (_accountDetailTab === 'consumption') loadDetailTab('consumption');
+      else if (_accountDetailTab === 'downtime') loadDetailTab('downtime');
+      else if (_accountDetailTab === 'ai360') loadDetailTab('ai360');
       else if (_accountDetailTab === 'cases') {
         // 🚨 2026-11-12(크롬 이식): Cases 재진입 시 case 재확인. 첫 조회가 ITSM 세션 확보 완주 전에
         //   중단되면 currentCases 가 빈 채 남는다. 그 상태로 Cases 로 돌아오면 재조회 트리거가 없어
@@ -3597,9 +3618,7 @@ async function init() {
     document.getElementById('resultCount').textContent = '';
     _selectedAccount = null;              // 고객사 컨텍스트 초기화
     _accountDetailTab = 'cases';
-    _contractAll = _oppAll = _cacvAll = _consumptionAll = _ai360All = null; // ONE360 캐시 무효화
-    _downtimeAll = null; _downtimeFilter = null;
-    _accountIdCache = null;
+    resetDetailContext(); // ONE360 캐시 + in-flight dedup 무효화
     if (selectedOwnerKey === 'favourite') {
       renderFavouriteList();
       return;
@@ -3827,9 +3846,7 @@ function renderOwnerTabs() {
       // 섞여 렌더되는 것 방지(btnBackMain과 동일). 로드 함수의 stale 가드와 병행.
       _selectedAccount = null;
       _accountDetailTab = 'cases';
-      _contractAll = _oppAll = _cacvAll = _consumptionAll = _ai360All = null;
-      _downtimeAll = null; _downtimeFilter = null;
-      _accountIdCache = null;
+      resetDetailContext(); // ONE360 캐시 + in-flight dedup 무효화
       await renderAccountList(o.ids);
     });
     scrollEl.appendChild(btn);
@@ -3846,9 +3863,7 @@ function renderOwnerTabs() {
       // 고객사 상세 컨텍스트 초기화(위 담당자 탭과 동일 이유).
       _selectedAccount = null;
       _accountDetailTab = 'cases';
-      _contractAll = _oppAll = _cacvAll = _consumptionAll = _ai360All = null;
-      _downtimeAll = null; _downtimeFilter = null;
-      _accountIdCache = null;
+      resetDetailContext(); // ONE360 캐시 + in-flight dedup 무효화
       if (selectedOwnerKey === 'favourite') {
         await renderFavouriteList();
       } else {
@@ -5866,6 +5881,43 @@ function renderDowntime() {
   body.appendChild(wrap);
 }
 
+// ── ONE360 상세 탭 in-flight dedup (Chrome 이식) ──────────────────
+// consumption은 isStale 3중 가드에 맡기고 dedup 제외(aborted pool 재사용 교착 방지).
+const _detailInflight = new Map();
+const _DEDUP_EXCLUDE = new Set(['consumption']);
+
+function _detailLoaderFor(tab) {
+  if (tab === 'contract') return loadContract;
+  if (tab === 'opp') return loadOpp;
+  if (tab === 'cacv') return loadCACV;
+  if (tab === 'consumption') return loadConsumption;
+  if (tab === 'downtime') return loadDowntime;
+  if (tab === 'ai360') return loadAI360;
+  return null;
+}
+
+function resetDetailContext() {
+  _contractAll = _oppAll = _cacvAll = _consumptionAll = _ai360All = null;
+  _downtimeAll = null; _downtimeFilter = null;
+  _accountIdCache = null;
+  _detailInflight.clear();
+}
+
+function loadDetailTab(tab) {
+  const loader = _detailLoaderFor(tab);
+  if (!loader) return;
+  if (_DEDUP_EXCLUDE.has(tab)) return loader();
+  const crmId = _selectedAccount ? _selectedAccount.crmId : '';
+  const key = `${tab}::${crmId}`;
+  const existing = _detailInflight.get(key);
+  if (existing) return existing;
+  const tracked = Promise.resolve().then(() => loader())
+    .finally(() => { if (_detailInflight.get(key) === tracked) _detailInflight.delete(key); });
+  _detailInflight.set(key, tracked);
+  return tracked;
+}
+
+
 // 진입점: 캐시 없으면 서버 조회(BDC+BTP 전체) 후 렌더, 있으면 바로 렌더.
 async function loadContract() {
   if (!_selectedAccount) return;
@@ -5875,7 +5927,8 @@ async function loadContract() {
   // stale 가드: 로드 시작 시점의 고객/탭을 캡처. await 후 바뀌었으면 render 중단
   // (담당자/탭 전환 중 뒤늦게 끝난 응답이 바뀐 화면에 섞여 그려지는 것 방지).
   const _crmId = _selectedAccount.crmId;
-  const isStale = () => !_selectedAccount || _selectedAccount.crmId !== _crmId || _accountDetailTab !== 'contract';
+  const _seq = ++_contractReqSeq;
+  const isStale = () => !_selectedAccount || _selectedAccount.crmId !== _crmId || _accountDetailTab !== 'contract' || _seq !== _contractReqSeq;
 
   try {
     if (!_contractAll || _contractAll.crmId !== _selectedAccount.crmId) {
@@ -5993,7 +6046,8 @@ async function loadCACV() {
   const body = cacvTab.querySelector('.overview-section-body');
   // stale 가드(loadContract와 동일): await 후 고객/탭 바뀌었으면 render 중단.
   const _crmId = _selectedAccount.crmId;
-  const isStale = () => !_selectedAccount || _selectedAccount.crmId !== _crmId || _accountDetailTab !== 'cacv';
+  const _seq = ++_cacvReqSeq;
+  const isStale = () => !_selectedAccount || _selectedAccount.crmId !== _crmId || _accountDetailTab !== 'cacv' || _seq !== _cacvReqSeq;
 
   try {
     if (!_cacvAll || _cacvAll.crmId !== _selectedAccount.crmId) {
@@ -6165,7 +6219,8 @@ async function loadConsumption() {
   const body = consumptionTab.querySelector('.overview-section-body');
   // stale 가드(loadContract와 동일): await 창이 가장 길어(트렌드 병렬 선조회) 레이스 위험 최대.
   const _crmId = _selectedAccount.crmId;
-  const isStale = () => !_selectedAccount || _selectedAccount.crmId !== _crmId || _accountDetailTab !== 'consumption';
+  const _seq = ++_consumptionReqSeq;
+  const isStale = () => !_selectedAccount || _selectedAccount.crmId !== _crmId || _accountDetailTab !== 'consumption' || _seq !== _consumptionReqSeq;
 
   try {
     if (!_consumptionAll || _consumptionAll.crmId !== _selectedAccount.crmId

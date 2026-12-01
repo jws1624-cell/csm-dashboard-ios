@@ -90,7 +90,7 @@ assert('one360GetDowntime이 one360Fetch 호출(in-page, background sendMessage 
 assert('one360GetDowntime이 DowntimePayload.buildDowntimeRequest 사용',
   /DowntimePayload\.buildDowntimeRequest/.test(sp));
 assert('_downtimeAll 상태', /_downtimeAll/.test(sp));
-assert('탭 클릭: downtime → loadDowntime', /_accountDetailTab === 'downtime'\) loadDowntime\(\)/.test(sp));
+assert('탭 클릭: downtime → loadDetailTab', /loadDetailTab\('downtime'\)/.test(sp));
 assert('Event URL(SPC 링크) 참조', /notif\.spc\.ondemand\.com/.test(sp));
 assert('_downtimeFilter 상태', /_downtimeFilter/.test(sp));
 assert('DOWNTIME_FILTERS 정의(요약 클릭 필터)', /DOWNTIME_FILTERS/.test(sp));
