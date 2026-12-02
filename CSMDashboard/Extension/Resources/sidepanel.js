@@ -6418,21 +6418,26 @@ function appendUsageBasedSection(sections, ub, activeSaNames) {
   if (anySelected && !activeSaNames.btp) return;
   const latestMonth = ub.latestMonth || ub.rows.map(r => r.yearMonth || '').sort().slice(-1)[0];
   const monthRows = ub.rows.filter(r => r.yearMonth === latestMonth && (Number(r.amountEur) || 0) > 0);
+  // 최신월 합계는 양수만 집계(monthRows 기준, 음수 제외)
   const monthTotal = Math.round(monthRows.reduce((s, r) => s + (Number(r.amountEur) || 0), 0) * 100) / 100;
   const top = monthRows
     .sort((a, b) => (Number(b.amountEur) || 0) - (Number(a.amountEur) || 0))
     .slice(0, 10);
-  if (!top.length) return;
   const moreTxt = top.length < monthRows.length ? ` · 상위 ${top.length}/${monthRows.length}개` : '';
 
-  // 월별 합계 추이
-  const allMonths = [...new Set(ub.rows.map(r => r.yearMonth).filter(Boolean))].sort();
+  // 월별 합계 추이 — 양수 금액이 있는 월만 포함(0원·미집계 월 레이블 제거)
+  const allMonths = [...new Set(
+    ub.rows.filter(r => (Number(r.amountEur) || 0) > 0).map(r => r.yearMonth).filter(Boolean)
+  )].sort();
   const monthTotals = allMonths.map(m =>
     Math.round(ub.rows.filter(r => r.yearMonth === m).reduce((s, r) => s + (Number(r.amountEur) || 0), 0))
   );
 
-  // 서비스별 드릴다운
-  const serviceKeys = [...new Set(ub.rows.map(r => `${r.serviceName || ''}|||${r.metricName || ''}`))];
+  // allMonths가 없으면(전 기간 모두 0) 표시할 것 없음
+  if (!allMonths.length) return;
+
+  // 서비스별 드릴다운 — 최신월 상위 10 서비스로 제한(루트 목록과 일치)하되 과거 데이터는 전부 조회
+  const serviceKeys = top.map(r => `${r.serviceName || ''}|||${r.metricName || ''}`);
   const detailSections = serviceKeys.map(key => {
     const [svc, metric] = key.split('|||');
     const pts = allMonths.map(m =>
@@ -6465,10 +6470,10 @@ function appendUsageBasedSection(sections, ub, activeSaNames) {
         labels: allMonths,
         series: [{ label: '월별 청구(EUR)', values: monthTotals, tone: 'ok' }]
       }] : []),
-      { kind: 'kv', rows: top.map(r => ({
+      ...(top.length ? [{ kind: 'kv', rows: top.map(r => ({
         label: `${r.serviceName || ''} · ${r.metricName || ''}`,
         value: `${(Number(r.actualUsage) || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })} · ${fmtEur(r.amountEur)}`,
-      })) },
+      })) }] : []),
       { kind: 'text', text: `${latestMonth} 합계(청구 소비) ${fmtEur(monthTotal)}${moreTxt}` }
     ],
     detail: { heading: 'BTP (CPEA/BTPEA/PAYGO) — 서비스별 월별 비용', sections: detailSections }
