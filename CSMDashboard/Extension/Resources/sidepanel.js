@@ -6273,7 +6273,7 @@ async function loadConsumption() {
       if (isStale()) return;
       renderConsumption(); // subscription/trend 먼저 표시(royalty 는 비동기로 뒤이어 갱신)
 
-      one360GetRoyalty(_crmId, 6).then(rr => {
+      one360GetRoyalty(_crmId, 12).then(rr => {
         if (!_consumptionAll || _consumptionAll.crmId !== _crmId) return; // 그새 다른 고객으로 교체됨
         _consumptionAll.usageBased = rr || { ok: false, reason: 'NOT_FETCHED' };
         if (!isStale()) renderConsumption();
@@ -6424,17 +6424,54 @@ function appendUsageBasedSection(sections, ub, activeSaNames) {
     .slice(0, 10);
   if (!top.length) return;
   const moreTxt = top.length < monthRows.length ? ` · 상위 ${top.length}/${monthRows.length}개` : '';
+
+  // 월별 합계 추이
+  const allMonths = [...new Set(ub.rows.map(r => r.yearMonth).filter(Boolean))].sort();
+  const monthTotals = allMonths.map(m =>
+    Math.round(ub.rows.filter(r => r.yearMonth === m).reduce((s, r) => s + (Number(r.amountEur) || 0), 0))
+  );
+
+  // 서비스별 드릴다운
+  const serviceKeys = [...new Set(ub.rows.map(r => `${r.serviceName || ''}|||${r.metricName || ''}`))];
+  const detailSections = serviceKeys.map(key => {
+    const [svc, metric] = key.split('|||');
+    const pts = allMonths.map(m =>
+      ub.rows.find(r => r.yearMonth === m && r.serviceName === svc && r.metricName === metric)
+    );
+    return {
+      title: `${svc} · ${metric}`,
+      blocks: [
+        { kind: 'chart', mode: 'bar', valueFmt: 'eur', showAxis: true,
+          labels: allMonths,
+          series: [{ label: 'EUR', values: pts.map(p => p ? Math.round(Number(p.amountEur) || 0) : 0), tone: 'ok' }] },
+        { kind: 'table', columns: ['월', 'Qty', 'EUR'],
+          rows: allMonths.map((m, i) => {
+            const p = pts[i];
+            return [m,
+              p ? (Number(p.actualUsage) || 0).toLocaleString('en-US', { maximumFractionDigits: 2 }) : '-',
+              p ? fmtEur(p.amountEur) : '-'];
+          }) }
+      ]
+    };
+  });
+
   sections.push({
     title: `사용량 — BTP (CPEA/BTPEA/PAYGO) · ${latestMonth}`,
     group: 'consumption',
     sa: 'BTP',
     blocks: [
+      ...(allMonths.length > 1 ? [{
+        kind: 'chart', mode: 'bar', valueFmt: 'eur', showAxis: true,
+        labels: allMonths,
+        series: [{ label: '월별 청구(EUR)', values: monthTotals, tone: 'ok' }]
+      }] : []),
       { kind: 'kv', rows: top.map(r => ({
         label: `${r.serviceName || ''} · ${r.metricName || ''}`,
         value: `${(Number(r.actualUsage) || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })} · ${fmtEur(r.amountEur)}`,
       })) },
       { kind: 'text', text: `${latestMonth} 합계(청구 소비) ${fmtEur(monthTotal)}${moreTxt}` }
-    ]
+    ],
+    detail: { heading: 'BTP (CPEA/BTPEA/PAYGO) — 서비스별 월별 비용', sections: detailSections }
   });
 }
 
