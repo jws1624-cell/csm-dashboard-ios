@@ -100,6 +100,45 @@ Suites: `one360-pure`, `one360-account-cache-pure`, `one360-session-ttl-pure`,
 `search-unified-account-merge`, `source-entry-pick`,
 `empty-cache-cases-reentry`.
 
+## ONE360 cache read-through
+
+Mirroring the Chrome extension, the ONE360 views try the shared relay cache
+before hitting ONE360 datablocks directly. On each `one360Get*` wrapper — and
+**before `ensureSession`** — the extension sends `POST /api/one360/cache` to the
+`csm-case-dashboard` proxy. A HIT is adapted from the cache's summary shape into
+the raw shape the ONE360 handlers expect
+(`Extension/Resources/one360-cache-readthrough.js`, the same pure logic as the
+Chrome extension). A HIT also skips `ensureSession`'s active-tab redirect, which
+is the biggest win on mobile. A MISS, error, or missing credential returns
+`null` and silently falls back to the existing live path.
+
+### 🚨 iOS cookie limitation (key difference from Chrome)
+
+On iOS, Safari Web Extensions **cannot read the HttpOnly `JSESSIONID`** through
+`browser.cookies` (an Apple platform restriction), so the cookie-based auth the
+Chrome extension uses (`x-one360-cookie`) does **not** work here. Instead the
+user pastes a **personal bot token** into the settings panel ("ONE360 캐시 토큰",
+a password field stored in `browser.storage.local`), which is sent as the
+`x-cache-token` header; the telegram-btp relay validates it by raw token match
+(`teamAuth.verifyRawToken`). Without a token the cache is skipped and queries go
+live. On macOS Safari, where the cookie may be readable, the cookie path can be
+used as well.
+
+### Consistency guard (critical)
+
+The cache request **never** calls `ensureSession`, `invalidate('one360')`, or
+`one360Fetch` — re-authentication (and its active-tab redirect) is owned solely
+by the live path. A cache failure never blocks the query.
+
+### Setup
+
+After installing the extension, open settings and paste your bot token into
+**ONE360 캐시 토큰**. Cached queries are then fast; without a token (or on a
+MISS) the extension falls back to the live ONE360 path.
+
+Full cache architecture (relay store, HANA mirror, token model): see the
+telegram-btp relay README.
+
 ## Relation to the Chrome extension
 
 `Extension/Resources/` is kept in sync with `csm-dashboard-ext`'s `sidepanel/`
