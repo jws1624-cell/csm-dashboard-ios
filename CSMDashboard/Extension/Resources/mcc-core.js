@@ -1,10 +1,10 @@
 'use strict';
 // Shared across CLI, CF and browser extensions. Contains no authentication or I/O.
 (function (root, factory) {
-  const api = factory();
+  const api = factory(root.crypto || (typeof module === 'object' && module.exports ? require('node:crypto').webcrypto : undefined));
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.MccCore = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (crypto) {
   const FIELD_KEYS = ['request_title', 'business_impact', 'affected_business_process', 'how_they_are_affected', 'upcoming', 'strategic_involvement', 'already_involved_parties'];
   const UNKNOWN = 'Not confirmed in the case record.';
   const CATALOG_ID = 'fdac23381b5629105f03dcef9b4bcb7f';
@@ -75,8 +75,11 @@ ${JSON.stringify(c, null, 2)}`;
     if (!draft.caseSysId || !draft.accountSysId) throw new Error('MCC draft is missing case/account identifiers');
     const fields = validateFields(draft.fields), a = normalizeActions(draft.actions), dates = draft.dates || {};
     if (!a.assignProcessor && !a.speedup && !a.veryHigh) throw new Error('Select an MCC expected action');
+    // The producer uses this GUID as the new escalation's sys_id. Reusing the
+    // case's task ID aborts insertion, even when its notification claims success.
+    if (!crypto?.randomUUID) throw new Error('Secure UUID generation is unavailable for MCC submission');
     return {
-      sysparm_item_guid: draft.caseSysId, get_portal_messages: 'true', sysparm_no_validation: 'true', engagement_channel: 'sp', referrer: null,
+      sysparm_item_guid: crypto.randomUUID().replace(/-/g, ''), get_portal_messages: 'true', sysparm_no_validation: 'true', engagement_channel: 'sp', referrer: null,
       variables: {
         u_escalation_type: 'CIM_TBE_Request', case_s: draft.caseSysId, u_customer_3: draft.accountSysId,
         case_priority: raw(draft.priority || '3').charAt(0), u_escalation_solution_area: '1',
