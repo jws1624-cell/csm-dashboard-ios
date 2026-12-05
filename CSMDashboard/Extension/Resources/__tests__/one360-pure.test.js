@@ -26,8 +26,8 @@ function makeParams(extras = []) {
 }
 function saBucketOf(saKey) {
   const s = String(saKey || '').toUpperCase();
-  if (s.startsWith('SADA') || s.includes('DATA & AI') || s.includes('DATA AND AI') || s.includes('BAIP')) return 'BDC';
-  if (s.startsWith('SABTP') || s.includes('BUSINESS TECHNOLOGY') || /\bBTP\b/.test(s)) return 'BTP';
+  if (s.startsWith('SABTP') || s.includes('TECHNOLOGY FOUNDATION') || s.includes('BUSINESS TECHNOLOGY')) return 'BTP';
+  if (s.startsWith('SADA') || s.includes('DATA & AI') || s.includes('DATA AND AI')) return 'BDC';
   return 'OTHER';
 }
 
@@ -37,10 +37,10 @@ function selectedSaNamesFrom(comps) {
 }
 function saMatches(saValue, active) {
   const s = String(saValue || '').toUpperCase();
-  const isBdc = s.includes('SADA') || s.includes('DATA & AI') || s.includes('DATA AND AI') || s.includes('BAIP');
-  const isBtp = s.includes('SABTP') || s.includes('BUSINESS TECHNOLOGY') || s.includes('BTP');
-  if (isBdc) return active.bdc;
+  const isBtp = s.startsWith('SABTP') || s.includes('TECHNOLOGY FOUNDATION') || s.includes('BUSINESS TECHNOLOGY');
+  const isBdc = s.startsWith('SADA') || s.includes('DATA & AI') || s.includes('DATA AND AI');
   if (isBtp) return active.btp;
+  if (isBdc) return active.bdc;
   return active.other;
 }
 function bucketMatches(row, active) {
@@ -80,9 +80,11 @@ console.log('saBucketOf:');
 test('SADA.2026 → BDC', () => assert.strictEqual(saBucketOf('SADA.2026'), 'BDC'));
 test('SABTP.2026 → BTP', () => assert.strictEqual(saBucketOf('SABTP.2026'), 'BTP'));
 test('Data & AI → BDC', () => assert.strictEqual(saBucketOf('Data & AI'), 'BDC'));
-test('BAIP → BDC', () => assert.strictEqual(saBucketOf('BAIP something'), 'BDC'));
+test('BAIP - Data & AI → BDC', () => assert.strictEqual(saBucketOf('BAIP - Data & AI'), 'BDC'));
+test('BAIP - Technology Foundation → BTP', () => assert.strictEqual(saBucketOf('BAIP - Technology Foundation'), 'BTP'));
+test('BAIP 접미 불명 → OTHER (고유텍스트 없음)', () => assert.strictEqual(saBucketOf('BAIP something'), 'OTHER'));
 test('Business Technology → BTP', () => assert.strictEqual(saBucketOf('Business Technology Platform'), 'BTP'));
-test('BTP 단어 → BTP', () => assert.strictEqual(saBucketOf('X BTP Y'), 'BTP'));
+test('X BTP Y → OTHER (includes BTP 제거됨)', () => assert.strictEqual(saBucketOf('X BTP Y'), 'OTHER'));
 test('SAHXM.2026 → OTHER', () => assert.strictEqual(saBucketOf('SAHXM.2026'), 'OTHER'));
 test('빈값 → OTHER', () => assert.strictEqual(saBucketOf(''), 'OTHER'));
 test('null → OTHER', () => assert.strictEqual(saBucketOf(null), 'OTHER'));

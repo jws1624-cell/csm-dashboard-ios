@@ -4675,8 +4675,9 @@ function one360Params(extras = []) {
 // SA 키 → 컴포넌트 버킷('BDC'|'BTP'|'OTHER'). 응답 row에 _saBucket 태깅용.
 function saBucketOf(saKey) {
   const s = String(saKey || '').toUpperCase();
-  if (s.startsWith('SADA') || s.includes('DATA & AI') || s.includes('DATA AND AI') || s.includes('BAIP')) return 'BDC';
-  if (s.startsWith('SABTP') || s.includes('BUSINESS TECHNOLOGY') || /\bBTP\b/.test(s)) return 'BTP';
+  // ⚠️ 'BAIP -'는 BDC/BTP 공통 접두사. 고유 텍스트/코드로만 구분, BTP 먼저(relay saMatches 정합).
+  if (s.startsWith('SABTP') || s.includes('TECHNOLOGY FOUNDATION') || s.includes('BUSINESS TECHNOLOGY')) return 'BTP';
+  if (s.startsWith('SADA') || s.includes('DATA & AI') || s.includes('DATA AND AI')) return 'BDC';
   return 'OTHER';
 }
 
@@ -5313,10 +5314,12 @@ function bucketMatches(row, active) {
 // row의 SA 식별자(코드 SADA/SABTP 또는 이름)가 체크된 컴포넌트에 속하는지.
 function saMatches(saValue, active) {
   const s = String(saValue || '').toUpperCase();
-  const isBdc = s.includes('SADA') || s.includes('DATA & AI') || s.includes('DATA AND AI') || s.includes('BAIP');
-  const isBtp = s.includes('SABTP') || s.includes('BUSINESS TECHNOLOGY') || s.includes('BTP');
-  if (isBdc) return active.bdc;
+  // ⚠️ BTP 먼저 판정('BAIP - Technology Foundation'이 BDC로 새지 않게). BAIP 공통접두사는 신호 아님.
+  //    relay SA_SIGNATURES 정합: BTP=SABTP/TECHNOLOGY FOUNDATION/BUSINESS TECHNOLOGY, BDC=SADA/DATA & AI.
+  const isBtp = s.startsWith('SABTP') || s.includes('TECHNOLOGY FOUNDATION') || s.includes('BUSINESS TECHNOLOGY');
+  const isBdc = s.startsWith('SADA') || s.includes('DATA & AI') || s.includes('DATA AND AI');
   if (isBtp) return active.btp;
+  if (isBdc) return active.bdc;
   // SA를 BDC/BTP로 분류 못하면(기타 SA) Other 버킷으로 취급.
   return active.other;
 }
