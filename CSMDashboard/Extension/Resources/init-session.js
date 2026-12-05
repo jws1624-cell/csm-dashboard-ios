@@ -26,6 +26,18 @@
   // 이때 tabs.update로 로그인 루트를 다시 때리면 일회용 code/state가 무효화돼
   // "code invalid / 400 oauth_error"로 SSO가 깨진다 → IdP 도메인에서는 절대 redirect 금지.
   const IDP_RE = new RegExp('://' + SHARED_IDP + '\\b', 'i');
+  // #6: IdP 도메인이어도 "종료된 오류 상태"(oauth_error 등)는 진행 중 OAuth가 아니다.
+  //   이런 페이지에서 skip-idp로 15초 헛폴링만 하면 영영 복구 못 함(재오픈/재시도해도 로그인 루트로
+  //   안 감). 오류 종료 신호가 보이면 skip 하지 말고 로그인 루트 redirect를 허용해 복구한다.
+  const IDP_ERROR_RE = /(oauth_error|\/error\b|error=|login_error|saml2\/error)/i;
+  // 진행 중 OAuth의 신뢰 신호(authorization code 교환 단계). 이게 있으면 확실히 "진행 중".
+  const IDP_INFLIGHT_RE = /(\/oauth\/authorize|\/saml2\/idp\/sso|\/authorize\b|\/login\b|code=|SAMLRequest=)/i;
+  // 활성 탭이 IdP인데 OAuth가 "진행 중"인지(건드리면 안 됨) vs "종료/오류"(redirect로 복구)인지 판정.
+  function idpState(url) {
+    if (!url || !IDP_RE.test(url)) return 'not-idp';
+    if (IDP_ERROR_RE.test(url)) return 'idp-error';     // 종료된 오류 → redirect 허용
+    return 'idp-inflight';                               // 진행 중(authorize/sso/login 등) → redirect 금지
+  }
 
   // redirect로 유도한 SSO가 끝날 때까지 "끈기있게" 기다린다 — 그래야 사용자 개입 없이
   // 완료 즉시 호출부(one360Fetch/itsmFetch)가 그 자리에서 자동 조회한다.
@@ -39,6 +51,21 @@
   const IDP_WAIT_MS = 15000;        // skip-idp 폴링 상한
   const POLL_INTERVAL_MS = 500;     // 폴링 간격
   const TOKEN_TTL_MS = 15 * 60 * 1000;
+  // #3: 프로브 fetch에 상한을 둔다. 상한이 없으면 응답이 안 오는 요청 하나가 _probePromise /
+  //   _ssoPromise 를 영구 pending 으로 만들고, 그러면 _acquireChain 전체가 멈춰 다음 시스템도
+  //   진행 못 한다. AbortController 로 각 네트워크 호출을 제한한다.
+  const PROBE_FETCH_TIMEOUT_MS = 10000;
+  // AbortController 지원 환경에서만 타임아웃을 건다. 미지원이면 그냥 fetch (하위호환).
+  async function fetchWithTimeout(url, opts, timeoutMs) {
+    if (typeof AbortController === 'undefined') return fetch(url, opts);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, timeoutMs || PROBE_FETCH_TIMEOUT_MS);
+    try {
+      return await fetch(url, Object.assign({}, opts, { signal: ctrl.signal }));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   // ONE360처럼 토큰 없이 쿠키만 쓰는 시스템의 "프로브 성공 TTL"(낙관 캐시).
   // 진짜 토큰이 아니라 "최근에 valid였다"는 낙관 추정이므로 ITSM(15분)보다 짧게.
   // 이 구간엔 프로브를 생략하고 바로 조회 → 조회 결과가 세션끊김이면 즉시 폐기(invalidate)+1회 재확보.
@@ -108,13 +135,75 @@
   // 전역 확보 체인 — 활성 탭은 Safari에 하나뿐이므로, 두 시스템이 동시에 탭을 뺏으면 핑퐁이 난다.
   // 확보(redirect+폴링)를 이 체인에 "직렬"로 붙여 한 번에 하나의 시스템만 활성 탭을 redirect한다.
   // ITSM 먼저 요청됐으면 ITSM 쿠키를 받은 뒤 ONE360로 넘어감. URL/소유권 판단 불필요.
+  // 단 _acquireChain 은 "이 popup 인스턴스 안에서만" 직렬화한다. 이미 떠있는 패널 위에 패널을
+  // 또 열면 각 popup 은 자기 _acquireChain 을 새로 가지므로, 둘이 같은 활성 탭을 동시에 redirect 할
+  // 수 있다 → 아래 cross-instance lease 로 그걸 막는다(#1).
   let _acquireChain = Promise.resolve();
+
+  // ── #1: cross-instance 리다이렉트 lease ────────────────────────────────
+  // 왜: popup 재오픈 시 두 번째 인스턴스가 첫 인스턴스의 진행 중인 로그인 내비게이션을 덮어써
+  //   둘 다 세션을 못 잡던 문제. Safari 확장의 모든 popup 은 browser.storage.local 을 공유하므로
+  //   이걸 "활성 탭을 redirect 할 권리" 락으로 쓴다. 한 순간 하나의 인스턴스만 redirect 하도록 보장.
+  // 설계: CAS(compare-and-set) 비슷하게 — 유효한(만료 안 된) 락이 있으면 획득 실패 → redirect 생략하고
+  //   폴링으로 상대 인스턴스의 로그인 완료를 기다림. 컨텍스트가 죽어 해제 못 한 stale 락은 TTL 로 회수.
+  const REDIRECT_LEASE_KEY = '_csmRedirectLease';
+  const REDIRECT_LEASE_TTL_MS = SESSION_TIMEOUT_MS + 5000; // 확보 상한보다 살짝 길게(완주 보장)
+  // 이 popup 인스턴스의 고유 id — 자기 락 식별/해제용.
+  const _instanceId = 'inst-' + Math.random().toString(36).slice(2) + '-' + Date.now();
+  function _storageGet(key) {
+    return new Promise((resolve) => {
+      try {
+        const p = browserAPI.storage.local.get(key, (o) => resolve(o || {}));
+        if (p && typeof p.then === 'function') p.then((o) => resolve(o || {}), () => resolve({}));
+      } catch (_) { resolve({}); }
+    });
+  }
+  function _storageSet(obj) {
+    return new Promise((resolve) => {
+      try {
+        const p = browserAPI.storage.local.set(obj, () => resolve());
+        if (p && typeof p.then === 'function') p.then(() => resolve(), () => resolve());
+      } catch (_) { resolve(); }
+    });
+  }
+  function _storageRemove(key) {
+    return new Promise((resolve) => {
+      try {
+        const p = browserAPI.storage.local.remove(key, () => resolve());
+        if (p && typeof p.then === 'function') p.then(() => resolve(), () => resolve());
+      } catch (_) { resolve(); }
+    });
+  }
+  // 락 획득 시도. 성공하면 true(= 내가 redirect 해도 됨), 실패하면 false(= 다른 인스턴스가 진행 중).
+  async function acquireRedirectLease() {
+    const now = Date.now();
+    const cur = (await _storageGet(REDIRECT_LEASE_KEY))[REDIRECT_LEASE_KEY];
+    if (cur && cur.owner && cur.ts && (now - cur.ts) < REDIRECT_LEASE_TTL_MS && cur.owner !== _instanceId) {
+      return false; // 다른 인스턴스가 유효 락 보유 → 양보
+    }
+    await _storageSet({ [REDIRECT_LEASE_KEY]: { owner: _instanceId, ts: now } });
+    // write-after-read 경합 최종 확인: 방금 쓴 값이 내 것인지 재확인(동시 두 인스턴스가 거의 동시에
+    // 썼다면 나중에 쓴 쪽이 이긴다 — 둘 중 하나만 true 로 수렴).
+    const after = (await _storageGet(REDIRECT_LEASE_KEY))[REDIRECT_LEASE_KEY];
+    return !!(after && after.owner === _instanceId);
+  }
+  async function releaseRedirectLease() {
+    const cur = (await _storageGet(REDIRECT_LEASE_KEY))[REDIRECT_LEASE_KEY];
+    if (cur && cur.owner === _instanceId) await _storageRemove(REDIRECT_LEASE_KEY);
+  }
+  // 컨텍스트 소멸(popup 닫힘) 시 자기 락을 흘리지 않도록 해제. storage 는 공유라 남으면 TTL 까지
+  // 다른 인스턴스가 양보하게 되므로, 가능한 즉시 푼다. (best-effort — pagehide 가 비동기 완료를 보장
+  // 못 할 수 있어 TTL 회수를 안전망으로 둔다.)
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('pagehide', () => { releaseRedirectLease(); });
+    window.addEventListener('unload', () => { releaseRedirectLease(); });
+  }
 
   // ── ITSM 전용 프로브: login.do(manual)에서 g_ck 추출 → sys_user(manual) 프로브 ──
   async function itsmProbe(cfg) {
     let resp;
     try {
-      resp = await fetch('https://itsm.services.sap/login.do', { credentials: 'include', redirect: 'manual' });
+      resp = await fetchWithTimeout('https://itsm.services.sap/login.do', { credentials: 'include', redirect: 'manual' }, PROBE_FETCH_TIMEOUT_MS);
     } catch (e) {
       return { state: 'invalid' };
     }
@@ -134,13 +223,25 @@
     // g_ck는 미로그인 login.do에도 익명으로 들어있으므로, 보호 API 프로브로 진짜 세션인지 검증.
     let probe;
     try {
-      probe = await fetch('https://itsm.services.sap/api/now/table/sys_user?sysparm_limit=1&sysparm_fields=sys_id', {
+      probe = await fetchWithTimeout('https://itsm.services.sap/api/now/table/sys_user?sysparm_limit=1&sysparm_fields=sys_id', {
         credentials: 'include', redirect: 'manual',
         headers: { Accept: 'application/json', 'X-UserToken': gck },
-      });
+      }, PROBE_FETCH_TIMEOUT_MS);
     } catch (e) {
       cfg.token.value = null; cfg.token.expiry = 0; window._gck = null; window._gckExpiry = 0;
       return { state: 'invalid' };
+    }
+    // #7: sys_user 프로브가 403이면 두 가지 경우가 섞인다.
+    //   (a) 세션 자체가 끊김(인증 실패)  (b) 세션은 유효하나 그 사용자가 sys_user 테이블에 ACL 없음.
+    //   종전엔 둘을 구분 못 해 (b)에서도 전체 세션을 invalid 처리 → 토큰 폐기 → 허용된 Case API조차
+    //   호출 못 하고 로그인 반복 실패. login.do 에서 익명이 아닌 "로그인된" g_ck 를 받았다는 것은
+    //   세션이 인증됐다는 신호다(미로그인은 위에서 302/opaqueredirect 로 걸러짐). 따라서 403 은
+    //   '인증은 됐으나 이 API 권한 없음'으로 보고 세션을 valid 로 취급(토큰 유지). 다른 API는 동작한다.
+    if (probe.status === 403) {
+      cfg.token.value = gck; cfg.token.expiry = Date.now() + TOKEN_TTL_MS;
+      window._gck = gck; window._gckExpiry = cfg.token.expiry;
+      console.log('[CSMSession] itsm sys_user 403(ACL) — 세션은 인증됨으로 간주, g_ck 유지:', gck.slice(0, 8) + '...');
+      return { state: 'valid' };
     }
     const state = classifyProbe({
       status: probe.status, type: probe.type, finalUrl: probe.url,
@@ -177,8 +278,9 @@
       return 'no-redirect';
     }
     if (!tab) { console.log('[CSMSession] 활성 탭 없음 - redirect 생략'); return 'no-redirect'; }
-    // IdP에서 OAuth 진행 중이면 건드리지 않는다(code invalid 400 방지).
-    if (IDP_RE.test(tab.url || '')) {
+    // #6: IdP 진행 중(authorize/sso)이면 건드리지 않는다(code invalid 400 방지).
+    //   단 oauth_error 등 "종료된 오류 상태"는 진행 중이 아니므로 redirect 로 복구한다.
+    if (idpState(tab.url || '') === 'idp-inflight') {
       console.log('[CSMSession] ' + cfg.key + ': 활성 탭이 IdP(OAuth 진행 중) - redirect 생략, 짧게 대기', (tab.url || '').slice(0, 70));
       report(cfg.key, 'skip-idp');
       return 'skip-idp';
@@ -253,13 +355,37 @@
     //    같은 시스템 동시 호출은 cfg._ssoPromise로 수렴, 다른 시스템은 _acquireChain으로 순차 실행.
     if (!cfg._ssoPromise) {
       const run = _acquireChain.then(async () => {
-        const r = await acquireRedirect(cfg);
-        // redirect를 실제로 건 경우에만 SSO 완료를 길게(90초) 기다린다.
-        if (r === 'redirected') { report(key, 'waiting'); return pollUntilValid(cfg, Date.now() + SESSION_TIMEOUT_MS); }
-        // IdP OAuth 진행 중이라 생략한 경우: 곧 끝날 수 있으니 짧게만(15초) 보고 포기.
-        if (r === 'skip-idp')  { report(key, 'waiting'); return pollUntilValid(cfg, Date.now() + IDP_WAIT_MS); }
-        // 탭없음/실패: redirect를 못 걸었으니 폴링해도 새 쿠키가 안 들어온다 → 즉시 실패.
-        return false;
+        // #8: 큐에서 대기하는 동안(앞선 시스템 확보, 또는 다른 popup 의 로그인) 세션이 이미 valid 로
+        //   바뀌었을 수 있다. 큐를 빠져나와 redirect 를 걸기 "직전에" 캐시+경량 프로브로 재확인한다.
+        //   유효하면 불필요한 redirect(과거 실패 근거로 또 로그인 루트로 보내는 것)를 생략.
+        if (cfg.token.value && Date.now() < cfg.token.expiry) return true;
+        try {
+          const recheck = await cfg.probe(cfg);
+          if (recheck && recheck.state === 'valid') return true;
+        } catch (_) { /* 재확인 실패는 무시하고 평소 확보로 진행 */ }
+
+        // #1: cross-instance lease — 다른 popup 인스턴스가 이미 활성 탭을 로그인으로 보내는 중이면
+        //   내가 또 redirect 해서 그 흐름을 덮지 않는다. 락을 못 얻으면 redirect 없이 폴링만 해
+        //   상대 인스턴스의 로그인 완료를 함께 기다린다(세션은 공유 쿠키라 완료되면 내 프로브도 valid).
+        let holdsLease = false;
+        try { holdsLease = await acquireRedirectLease(); } catch (_) { holdsLease = true; /* lease 실패 시 보수적으로 진행 */ }
+        if (!holdsLease) {
+          report(key, 'waiting');
+          const ok = await pollUntilValid(cfg, Date.now() + SESSION_TIMEOUT_MS);
+          return ok;
+        }
+        try {
+          const r = await acquireRedirect(cfg);
+          // redirect를 실제로 건 경우에만 SSO 완료를 길게(90초) 기다린다.
+          if (r === 'redirected') { report(key, 'waiting'); return await pollUntilValid(cfg, Date.now() + SESSION_TIMEOUT_MS); }
+          // IdP OAuth 진행 중이라 생략한 경우: 곧 끝날 수 있으니 짧게만(15초) 보고 포기.
+          if (r === 'skip-idp')  { report(key, 'waiting'); return await pollUntilValid(cfg, Date.now() + IDP_WAIT_MS); }
+          // 탭없음/실패: redirect를 못 걸었으니 폴링해도 새 쿠키가 안 들어온다 → 즉시 실패.
+          return false;
+        } finally {
+          // 확보 끝나면(성공/실패 무관) 락 해제 → 다음 시스템/인스턴스가 활성 탭을 쓸 수 있게.
+          try { await releaseRedirectLease(); } catch (_) {}
+        }
       }).then((ok) => { report(key, ok ? 'done' : 'failed'); return ok; },
               (e) => { report(key, 'failed'); throw e; });
       // 한 시스템 확보 실패가 다음 시스템을 막지 않도록 체인은 항상 이어감.
@@ -290,6 +416,12 @@
     setProgressReporter,             // 세션 확보 단계를 sidepanel setProgress로 전달
     _classifyProbe: classifyProbe,   // 테스트/디버깅용
     _phaseToMsgKey: phaseToMsgKey,
+    _idpState: idpState,             // #6 테스트용: IdP 진행중/오류/비IdP 판정
+    _acquireRedirectLease: acquireRedirectLease, // #1 테스트용
+    _releaseRedirectLease: releaseRedirectLease, // #1 테스트용
+    _instanceId,                     // #1 테스트용: 인스턴스 식별
+    _fetchWithTimeout: fetchWithTimeout,         // #3 테스트용
+    _itsmProbe: itsmProbe,           // #7 테스트용
     _SYSTEMS: SYSTEMS,
   };
 
