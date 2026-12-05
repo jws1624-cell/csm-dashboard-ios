@@ -10,6 +10,8 @@ test('Safari public trend getter preserves historical max units and months', asy
   const start = source.indexOf('async function one360GetConsumptionTrend(');
   const end = source.indexOf('// ONE360 Cloud Reporting royalty', start);
   const sandbox = {
+    // 캐시 read-through 는 이 테스트 범위 밖(live 트렌드 포맷 검증) → null 스텁으로 live 경로를 탄다.
+    one360ConsumptionCacheGet: async () => null,
     one360ProfileRows: (key, context) => compat.fetchRows(key, context, async request => {
       assert.match(request.datablockId, /^20c1a073/);
       assert.ok(!request.payload.columns.includes('REPORT_DATE'));

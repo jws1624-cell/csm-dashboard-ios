@@ -119,6 +119,12 @@
     </div>
   </div>
   <div class="settings-section">
+    <div class="settings-section-label">ONE360 캐시 토큰</div>
+    <div class="settings-row">
+      <input id="settingsOne360CacheToken" type="password" class="settings-input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="개인 봇 토큰 (ONE360 캐시 인증)">
+    </div>
+  </div>
+  <div class="settings-section">
     <div class="settings-section-label settings-section-label-row">
       <span>Team Members</span>
       <div style="display:flex;gap:4px">
@@ -407,6 +413,10 @@
 <script src="downtime-payload.js"></script>
 <script src="one360-request-profiles.js"></script>
 <script src="one360-datablock-compat.js"></script>
+<!-- ONE360 캐시 read-through + summary→ext raw shape 어댑터. window.One360CacheReadThrough 로 노출.
+     크롬 sidepanel/one360-cache-readthrough.js 와 동일(순수 로직). 조회 핸들러 진입부에서 relay 캐시
+     (POST /api/one360/cache)를 먼저 질의해 HIT이면 raw shape 변환 즉답, MISS/에러/쿠키없음이면 live 폴백. -->
+<script src="one360-cache-readthrough.js"></script>
 <script src="ai360-payload.js"></script>
 <script src="xlsx.mini.min.js"></script>
 <script src="royalty-core.js"></script>

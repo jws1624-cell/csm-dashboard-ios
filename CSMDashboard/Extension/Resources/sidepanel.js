@@ -32,6 +32,10 @@ const DEFAULT_OWNERS = [
 // ── 런타임 설정 (browserAPI.storage에서 로드, 없으면 기본값) ──────────────
 let _owners = DEFAULT_OWNERS;
 let _aiBase = DEFAULT_AI_BASE;
+// ONE360 캐시 토큰(개인 봇 토큰). iOS Safari 는 HttpOnly 쿠키를 못 읽어 쿠키 인증 불가 →
+//   사용자가 설정에 넣은 이 토큰을 one360CacheQuery 가 x-cache-token 헤더로 보내 relay 가 인증.
+//   🚨 원문 로그 금지.
+let _one360CacheToken = '';
 
 function getAiInsightUrl() { return `${_aiBase}/api/ai/insight`; }
 function getMccGenerateUrl() { return `${_aiBase}/api/mcc/generate`; }
@@ -3303,12 +3307,13 @@ async function handleAccountInput(e) {
 
 // ── 초기화 ────────────────────────────────────────────────────────────
 async function init() {
-  // ── 팀 설정 로드 (owners, aiBase) ────────────────────────────────
+  // ── 팀 설정 로드 (owners, aiBase, one360CacheToken) ────────────────
   await new Promise(resolve => {
-    browserAPI.storage.local.get(['owners', 'aiBase'], ({ owners, aiBase }) => {
+    browserAPI.storage.local.get(['owners', 'aiBase', 'one360CacheToken'], ({ owners, aiBase, one360CacheToken }) => {
       console.log('[CSM] storage.get owners:', owners ? `${owners.length}명` : 'null');
       if (Array.isArray(owners) && owners.length > 0) _owners = owners;
       if (aiBase) _aiBase = aiBase;
+      if (typeof one360CacheToken === 'string') _one360CacheToken = one360CacheToken; // 🚨 값 로그 금지
       resolve();
     });
   });
@@ -3384,6 +3389,9 @@ async function init() {
   // AI URL 입력 초기값 표시
   document.getElementById('settingsAiUrl').value = _aiBase === DEFAULT_AI_BASE ? '' : _aiBase;
   document.getElementById('settingsAiUrl').placeholder = DEFAULT_AI_BASE;
+  // ONE360 캐시 토큰(secure 입력). 저장된 토큰이 있으면 입력란에 복원(원문 로그 금지).
+  const cacheTokenInput = document.getElementById('settingsOne360CacheToken');
+  if (cacheTokenInput) cacheTokenInput.value = _one360CacheToken || '';
 
   initTeamSettings();
 
@@ -3956,6 +3964,14 @@ function initTeamSettings() {
     _aiBase = e.target.value.trim().replace(/\/$/, '') || DEFAULT_AI_BASE;
     browserAPI.storage.local.set({ aiBase: _aiBase });
   });
+  // ONE360 캐시 토큰 저장(secure). 🚨 원문 로그 금지 — 값은 storage 에만.
+  const cacheTokenEl = document.getElementById('settingsOne360CacheToken');
+  if (cacheTokenEl) {
+    cacheTokenEl.addEventListener('change', e => {
+      _one360CacheToken = e.target.value.trim();
+      browserAPI.storage.local.set({ one360CacheToken: _one360CacheToken });
+    });
+  }
 }
 
 function renderTeamList() {
@@ -4827,6 +4843,93 @@ async function one360Fetch(dbId, payload, host = ONE360_HOST, version = '453') {
   return rows;
 }
 
+// ── ONE360 캐시 read-through (크롬 background.js 패턴을 Safari popup 으로 이식) ─────────────
+//   조회 래퍼(one360GetContract/Opp/CACV/Consumption/Trend) 진입부에서 relay 캐시(POST
+//   /api/one360/cache)를 "ensureSession('one360') 앞"에 먼저 질의한다. HIT이면 어댑터로 raw shape
+//   변환해 즉답 → ensureSession(활성탭 redirect 유발) 자체를 skip(이득 큼). MISS/에러/쿠키없음이면
+//   조용히 null → 기존 live 경로(ensureSession 소유)로 폴백.
+//
+// 🚨 Safari 비대칭 (핵심 한계):
+//   Chrome 은 chrome.cookies.getAll({url:'one360.for.sap'}) 로 HttpOnly JSESSIONID 를 포함한 쿠키
+//   헤더를 조립해 x-one360-cookie 로 보낸다. Safari(iOS) WebExtension 의 browser.cookies 는 HttpOnly
+//   쿠키를 돌려주지 않는다(Apple 공식 compat 제약). relay 의 세션검증(isSessionValid)은 datablock
+//   metadata probe 200 이 필요 = 서버등록 JSESSIONID 필수 → JSESSIONID 빠진 쿠키는 relay 401 →
+//   queryCache null → live 폴백. 즉 Safari iOS 는 실질적으로 캐시를 못 타고 항상 live 로 내려간다.
+//   그래도 배선/어댑터는 Chrome 과 동일하게 둔다(쿠키가 되는 환경이면 그대로 동작, 회귀 0).
+//
+// 🚨 정합성 원칙(크롬과 동일):
+//   - 이 경로는 live(one360Fetch) 호출도, ensureSession/invalidate('one360') 호출도 절대 하지 않는다.
+//     재인증(활성탭 redirect)·_ssoPromise/lease 소유권은 전적으로 live 경로에 남긴다.
+//   - queryCache 는 어떤 실패에서도 throw 하지 않고 null 을 돌려 호출측이 live 로 폴백하게 한다.
+
+// browser.cookies 로 one360.for.sap 쿠키를 'name=value; ...' 헤더로 조립. 없거나 실패면 null.
+//   🚨 Safari iOS 는 HttpOnly(JSESSIONID)를 제외하고 반환 → 조립돼도 relay 세션검증 실패가 정상.
+//      쿠키 API 가 아예 없거나(permission/미지원) 빈 배열이면 null → 캐시 skip.
+async function getOne360CookieHeader() {
+  try {
+    const api = (typeof browser !== 'undefined' ? browser : (typeof chrome !== 'undefined' ? chrome : null));
+    if (!api || !api.cookies || typeof api.cookies.getAll !== 'function') return null;
+    const cookies = await api.cookies.getAll({ url: 'https://one360.for.sap/' });
+    if (!Array.isArray(cookies) || !cookies.length) return null;
+    return cookies.map(c => `${c.name}=${c.value}`).join('; ');
+  } catch (_) {
+    return null; // 쿠키 API 거부/예외 → 캐시 skip(정합성: 캐시는 재인증 소유 안 함)
+  }
+}
+
+// normalizeSaId — 크롬 background.js 정본과 동일(어댑터 _saId pairing 키). Safari live 스냅샷은 raw SA
+//   라벨을 쓰지만, 캐시 HIT 경로의 trend 조회는 metricId 로만 매칭하므로 _saId 는 안정 키로만 쓰인다.
+function normalizeSaIdForCache(saRaw, year) {
+  const s = String(saRaw || '').toUpperCase();
+  const y = year || new Date().getFullYear();
+  if (s.startsWith('SADA') || s.includes('DATA & AI') || s.includes('DATA AND AI')) return `SADA.${y}`;
+  if (s.startsWith('SABTP') || s.includes('TECHNOLOGY FOUNDATION') || s.includes('BUSINESS TECHNOLOGY')) return `SABTP.${y}`;
+  return saRaw;
+}
+
+// relay 캐시 질의. 섹션 flag 로 질의 → HIT이면 parse된 summary output, 아니면 null(throw 안 함).
+//   🚨 getOne360CookieHeader()(쿠키만)만 쓰고 ensureSession/invalidate 는 절대 호출 안 함.
+//   토큰(_one360CacheToken)이 있으면 cacheToken 으로 넘겨 x-cache-token 인증(iOS). 없으면 쿠키만.
+async function one360CacheQuery(crmId, section, opts) {
+  try {
+    const RT = window.One360CacheReadThrough;
+    if (!RT) return null;
+    const flags = RT.flagsForProfile(section, opts || {});
+    if (!flags) return null;                       // 비적격 섹션 → 캐시 skip
+    const cookieHeader = await getOne360CookieHeader(); // 쿠키 없으면 null → 토큰으로 인증 시도
+    return await RT.queryCache(crmId, flags, cookieHeader, { cacheToken: _one360CacheToken || '' });
+  } catch (_) {
+    return null;                                   // 캐시 요청이 절대 조회를 죽이지 않게
+  }
+}
+
+// ── Consumption read-through 전용 단기 캐시(크롬과 동일) ──────────────────────
+//   Consumption 은 2단계(snapshot 1회 + per-metric trend N회). HIT 시 trend 가 매번 프록시를 재질의하지
+//   않도록 adapt 결과를 crmId 별로 짧게 보관하고, 같은 crmId 의 trend 가 trendByMetricId 를 재사용.
+const _one360ConsCache = new Map();   // crmId → { adapted, at }
+const _one360ConsPending = new Map(); // crmId → Promise (in-flight 공유: 동시 호출 중복 프록시 방지)
+const _ONE360_CONS_TTL_MS = 60 * 1000; // 1분(한 로드 세션 동안만 유효)
+async function one360ConsumptionCacheGet(crmId) {
+  const key = String(crmId);
+  const hit = _one360ConsCache.get(key);
+  if (hit && (Date.now() - hit.at) < _ONE360_CONS_TTL_MS) return hit.adapted;
+  const inflight = _one360ConsPending.get(key);
+  if (inflight) return inflight;
+  const RT = window.One360CacheReadThrough;
+  if (!RT) return null;
+  const p = (async () => {
+    const summary = await one360CacheQuery(crmId, 'consumption', {});
+    if (!summary || !Array.isArray(summary.consumption)) return null;
+    const adapted = RT.adaptConsumption(summary.consumption, {
+      saBucketOf, normalizeSaId: normalizeSaIdForCache, year: new Date().getFullYear()
+    });
+    _one360ConsCache.set(key, { adapted, at: Date.now() });
+    return adapted;
+  })().finally(() => { _one360ConsPending.delete(key); });
+  _one360ConsPending.set(key, p);
+  return p;
+}
+
 // ── ONE360 조회 래퍼 (background 핸들러 로직을 popup으로 이식. 반환 형태 {ok,...} 유지) ──
 async function one360GetAccount(crmId) {
   if (_accountIdCache && _accountIdCache.crmId === crmId) return { ok: true, account: _accountIdCache.account };
@@ -4840,6 +4943,12 @@ async function one360GetAccount(crmId) {
 }
 
 async function one360GetContract(accountId) {
+  // read-through: 캐시 HIT이면 어댑터로 raw shape 변환해 즉답(ensureSession/one360Fetch skip). MISS/에러면 폴백.
+  const summary = await one360CacheQuery(accountId, 'contract', {});
+  if (summary && Array.isArray(summary.contracts)) {
+    const rows = window.One360CacheReadThrough.adaptContracts(summary.contracts, saBucketOf);
+    return { ok: true, rows, fresh: rows._fresh === true };
+  }
   const rows = await one360ProfileRows('contracts', { accountId, currency: 'EUR', saIds: null, periods: ['Current', 'Future'] });
   rows.forEach(r => { r._saBucket = saBucketOf((r.values || r).Solution_Area_ID || ''); });
   return { ok: true, rows, fresh: rows._fresh === true };
@@ -4850,6 +4959,12 @@ async function one360GetContract(accountId) {
 async function one360GetOpp(accountId) {
   const mapOpp = (rows, type) => ({ items: rows.map(r => ({ ...(r.values || r), _type: type })), fresh: rows._fresh === true });
   try {
+    // read-through: 캐시 HIT이면 3-type 통합 opp 를 어댑터로 flat raw 변환해 즉답. MISS/에러면 폴백.
+    const summary = await one360CacheQuery(accountId, 'opp', {});
+    if (summary && Array.isArray(summary.opportunities)) {
+      const rows = window.One360CacheReadThrough.adaptOpps(summary.opportunities);
+      return { ok: true, rows, fresh: rows._fresh === true };
+    }
     const results = await Promise.all([
       one360ProfileRows('oppCloud', { accountId, saIds: null, quarters: null }).then(rows => mapOpp(rows, 'Cloud')),
       one360ProfileRows('oppOnprem', { accountId, saIds: null, quarters: null }).then(rows => mapOpp(rows, 'OnPrem')),
@@ -4860,6 +4975,12 @@ async function one360GetOpp(accountId) {
 }
 
 async function one360GetConsumption(accountId, guId) {
+  // read-through: 캐시 HIT이면 byMetric → snapshot 행배열 어댑터로 즉답. MISS/에러면 폴백.
+  const adapted = await one360ConsumptionCacheGet(accountId);
+  if (adapted && Array.isArray(adapted.snapshotRows) && adapted.snapshotRows.length) {
+    const rows = adapted.snapshotRows;
+    return { ok: true, rows, fresh: rows._fresh === true };
+  }
   const rows = await one360ProfileRows('licenseSnapshot', { accountId, guAccountId: guId, saIds: null, metricId: null });
   rows.forEach(r => {
     const sa = (r.values || r).Solution_Area_ID || '';
@@ -4869,6 +4990,12 @@ async function one360GetConsumption(accountId, guId) {
 }
 
 async function one360GetConsumptionTrend(accountId, saId, metricId) {
+  // read-through: 같은 crmId snapshot 이 캐시 HIT 였으면 trendByMetricId 에서 해당 metric 행배열 재사용.
+  const adapted = await one360ConsumptionCacheGet(accountId);
+  if (adapted && adapted.trendByMetricId && metricId != null) {
+    const rows = adapted.trendByMetricId[metricId];
+    if (Array.isArray(rows)) return { ok: true, rows };
+  }
   const rows = await one360ProfileRows('licenseTrend', { accountId, saIds: saId ? [saId] : null, metricId: metricId == null ? null : metricId });
   return { ok: true, rows };
 }
@@ -4923,6 +5050,22 @@ async function one360GetRoyalty(crmId, months = 6) {
 }
 
 async function one360GetCACV(accountId, saFilter, year) {
+  // read-through: 캐시 HIT이면 cacv 어댑터로 raw shape 변환해 즉답. MISS/에러면 폴백.
+  //   year 를 flag 로 전달(캐시 command 와 일치해야 HIT; 불일치면 endpoint 가 MISS → 폴백).
+  const summary = await one360CacheQuery(accountId, 'cacv', { year });
+  if (summary && Array.isArray(summary.cacv)) {
+    let rows = window.One360CacheReadThrough.adaptCacv(summary.cacv, saBucketOf);
+    // 등치: live 는 one360ProfileSaIds(saFilter) 로 SA 를 서버필터한다. 캐시 HIT 도 _saBucket 으로
+    //   동일 로컬필터해야 BDC-only 요청에 BTP 행이 안 샌다. 미지정/BDC+BTP 둘 다 → 전체(live null=전체 동치).
+    const sf = Array.isArray(saFilter) ? saFilter : null;
+    if (sf && sf.length && !(sf.includes('BDC') && sf.includes('BTP'))) {
+      const keep = new Set(sf); // 'BDC'|'BTP'
+      const filtered = rows.filter(r => keep.has(r._saBucket));
+      if (rows._fresh === true) Object.defineProperty(filtered, '_fresh', { value: true, enumerable: false });
+      rows = filtered;
+    }
+    return { ok: true, rows, fresh: rows._fresh === true };
+  }
   const rows = await one360ProfileRows('cacv', { accountId, currency: 'EUR', saIds: one360ProfileSaIds(saFilter, year), year });
   rows.forEach(r => { r._saBucket = saBucketOf((r.values || r).Solution_Area_ID || ''); });
   return { ok: true, rows, fresh: rows._fresh === true };
