@@ -56,12 +56,25 @@
   //   진행 못 한다. AbortController 로 각 네트워크 호출을 제한한다.
   const PROBE_FETCH_TIMEOUT_MS = 10000;
   // AbortController 지원 환경에서만 타임아웃을 건다. 미지원이면 그냥 fetch (하위호환).
-  async function fetchWithTimeout(url, opts, timeoutMs) {
-    if (typeof AbortController === 'undefined') return fetch(url, opts);
+  // #3: 헤더만이 아니라 body 소비까지 같은 타이머/signal 로 보호한다. fetch() 는 헤더 수신 후
+  //   resolve 하므로, 여기서 타이머를 끄면 뒤이은 resp.text()/json() 이 서버가 body 를 멈출 때
+  //   영구 pending 이 된다. readAs 를 주면 body 까지 읽은 뒤에야 타이머를 해제하고 {resp, body} 반환.
+  async function fetchWithTimeout(url, opts, timeoutMs, readAs) {
+    if (typeof AbortController === 'undefined') {
+      const resp = await fetch(url, opts);
+      if (!readAs) return resp;
+      let body = null;
+      try { body = readAs === 'json' ? await resp.json() : await resp.text(); } catch (_) {}
+      return { resp, body };
+    }
     const ctrl = new AbortController();
     const timer = setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, timeoutMs || PROBE_FETCH_TIMEOUT_MS);
     try {
-      return await fetch(url, Object.assign({}, opts, { signal: ctrl.signal }));
+      const resp = await fetch(url, Object.assign({}, opts, { signal: ctrl.signal }));
+      if (!readAs) return resp;          // body 안 읽는 호출(기존 호환): 헤더까지만 보호
+      let body = null;
+      try { body = readAs === 'json' ? await resp.json() : await resp.text(); } catch (_) {}
+      return { resp, body };             // body 소비까지 타이머 살아있음
     } finally {
       clearTimeout(timer);
     }
@@ -147,9 +160,15 @@
   // 설계: CAS(compare-and-set) 비슷하게 — 유효한(만료 안 된) 락이 있으면 획득 실패 → redirect 생략하고
   //   폴링으로 상대 인스턴스의 로그인 완료를 기다림. 컨텍스트가 죽어 해제 못 한 stale 락은 TTL 로 회수.
   const REDIRECT_LEASE_KEY = '_csmRedirectLease';
-  const REDIRECT_LEASE_TTL_MS = SESSION_TIMEOUT_MS + 5000; // 확보 상한보다 살짝 길게(완주 보장)
-  // 이 popup 인스턴스의 고유 id — 자기 락 식별/해제용.
+  // TTL 은 "확보 전체 소요 상한"보다 넉넉히 길어야 한다. 프로브가 느리면 보유 시간이 폴링 deadline
+  // (SESSION_TIMEOUT_MS)을 넘길 수 있으므로(프로브 왕복 + 폴링), 그보다 크게 잡아 보유 중 만료로
+  // 다른 인스턴스가 끼어들어 redirect 가 겹치는 일(Codex #5)을 막는다. 죽은 popup 의 stale 회수는
+  // 폴링이 재획득을 주기적으로 시도하므로 과도하게 길어도 교착되지 않는다.
+  const REDIRECT_LEASE_TTL_MS = SESSION_TIMEOUT_MS + 30000; // 폴링 상한 + 넉넉한 왕복 여유
+  // 이 popup 인스턴스의 고유 id — 자기 락 식별/해제용. 매 획득 시 nonce 를 새로 발급해
+  // "누가 마지막에 썼나"를 토큰으로 판별한다(진짜 CAS 가 없는 storage 환경의 차선).
   const _instanceId = 'inst-' + Math.random().toString(36).slice(2) + '-' + Date.now();
+  let _leaseNonce = 0;
   function _storageGet(key) {
     return new Promise((resolve) => {
       try {
@@ -174,18 +193,23 @@
       } catch (_) { resolve(); }
     });
   }
+  const _sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // 락 획득 시도. 성공하면 true(= 내가 redirect 해도 됨), 실패하면 false(= 다른 인스턴스가 진행 중).
+  // 진짜 CAS 가 없으므로 (get→유효락이면 양보 / set(고유 nonce)→jitter 지연→재확인) 으로 수렴시킨다.
+  // 두 인스턴스가 거의 동시에 write 하면 나중에 쓴 쪽의 nonce 가 남아 그 쪽만 true, 다른 쪽은 false.
   async function acquireRedirectLease() {
     const now = Date.now();
     const cur = (await _storageGet(REDIRECT_LEASE_KEY))[REDIRECT_LEASE_KEY];
     if (cur && cur.owner && cur.ts && (now - cur.ts) < REDIRECT_LEASE_TTL_MS && cur.owner !== _instanceId) {
-      return false; // 다른 인스턴스가 유효 락 보유 → 양보
+      return false; // 다른 인스턴스가 유효 락 보유(만료 전) → 양보
     }
-    await _storageSet({ [REDIRECT_LEASE_KEY]: { owner: _instanceId, ts: now } });
-    // write-after-read 경합 최종 확인: 방금 쓴 값이 내 것인지 재확인(동시 두 인스턴스가 거의 동시에
-    // 썼다면 나중에 쓴 쪽이 이긴다 — 둘 중 하나만 true 로 수렴).
+    const nonce = _instanceId + ':' + (++_leaseNonce) + ':' + Date.now() + ':' + Math.random().toString(36).slice(2);
+    await _storageSet({ [REDIRECT_LEASE_KEY]: { owner: _instanceId, nonce, ts: Date.now() } });
+    // 경합 창 축소: 짧은 랜덤 지연 후 재확인. 동시 write 가 있었다면 나중 write 가 이 값을 덮으므로
+    // nonce 가 내 것이 아니게 된다 → 그 경우 양보. (완전한 상호배제는 아니나 실사용 경합을 크게 줄임.)
+    await _sleep(10 + Math.floor(Math.random() * 40));
     const after = (await _storageGet(REDIRECT_LEASE_KEY))[REDIRECT_LEASE_KEY];
-    return !!(after && after.owner === _instanceId);
+    return !!(after && after.nonce === nonce);
   }
   async function releaseRedirectLease() {
     const cur = (await _storageGet(REDIRECT_LEASE_KEY))[REDIRECT_LEASE_KEY];
@@ -201,9 +225,11 @@
 
   // ── ITSM 전용 프로브: login.do(manual)에서 g_ck 추출 → sys_user(manual) 프로브 ──
   async function itsmProbe(cfg) {
-    let resp;
+    let resp, html = '';
     try {
-      resp = await fetchWithTimeout('https://itsm.services.sap/login.do', { credentials: 'include', redirect: 'manual' }, PROBE_FETCH_TIMEOUT_MS);
+      // #3: login.do 는 body(html)에서 g_ck 를 뽑으므로 body 소비까지 타임아웃으로 보호.
+      const got = await fetchWithTimeout('https://itsm.services.sap/login.do', { credentials: 'include', redirect: 'manual' }, PROBE_FETCH_TIMEOUT_MS, 'text');
+      resp = got.resp; html = got.body || '';
     } catch (e) {
       return { state: 'invalid' };
     }
@@ -212,8 +238,6 @@
       cfg.token.value = null; cfg.token.expiry = 0; window._gck = null; window._gckExpiry = 0;
       return { state: 'login-redirect' };
     }
-    let html = '';
-    try { html = await resp.text(); } catch (_) {}
     const m = html && html.match(/g_ck\s*=\s*['"]([^'"]+)['"]/);
     if (!m) {
       cfg.token.value = null; cfg.token.expiry = 0; window._gck = null; window._gckExpiry = 0;
@@ -231,17 +255,40 @@
       cfg.token.value = null; cfg.token.expiry = 0; window._gck = null; window._gckExpiry = 0;
       return { state: 'invalid' };
     }
-    // #7: sys_user 프로브가 403이면 두 가지 경우가 섞인다.
-    //   (a) 세션 자체가 끊김(인증 실패)  (b) 세션은 유효하나 그 사용자가 sys_user 테이블에 ACL 없음.
-    //   종전엔 둘을 구분 못 해 (b)에서도 전체 세션을 invalid 처리 → 토큰 폐기 → 허용된 Case API조차
-    //   호출 못 하고 로그인 반복 실패. login.do 에서 익명이 아닌 "로그인된" g_ck 를 받았다는 것은
-    //   세션이 인증됐다는 신호다(미로그인은 위에서 302/opaqueredirect 로 걸러짐). 따라서 403 은
-    //   '인증은 됐으나 이 API 권한 없음'으로 보고 세션을 valid 로 취급(토큰 유지). 다른 API는 동작한다.
+    // #7: sys_user 프로브가 403이면 두 가지가 섞인다 — (a) 세션 끊김(인증 실패), (b) 세션은
+    //   유효하나 그 사용자가 sys_user 테이블에 ACL 없음. 403만으로는 구분 불가하다(ServiceNow는
+    //   미인증도 "403 User Not Authenticated"를 준다). 더구나 login.do는 **미로그인 상태에도 익명
+    //   g_ck**를 담으므로(223행 주석), g_ck 존재만으로 인증을 단정하면 안 된다(=이전 수정의 오류).
+    //   → 별도의 "인증 증거"로 current_user(모든 인증 사용자에게 허용되는 경량 API)를 확인해
+    //     ACL 거부(인증됨)와 인증 실패를 가른다.
     if (probe.status === 403) {
-      cfg.token.value = gck; cfg.token.expiry = Date.now() + TOKEN_TTL_MS;
-      window._gck = gck; window._gckExpiry = cfg.token.expiry;
-      console.log('[CSMSession] itsm sys_user 403(ACL) — 세션은 인증됨으로 간주, g_ck 유지:', gck.slice(0, 8) + '...');
-      return { state: 'valid' };
+      let authed = false;
+      try {
+        const got = await fetchWithTimeout('https://itsm.services.sap/api/now/ui/user/current_user', {
+          credentials: 'include', redirect: 'manual',
+          headers: { Accept: 'application/json', 'X-UserToken': gck },
+        }, PROBE_FETCH_TIMEOUT_MS, 'json');
+        const who = got.resp;
+        if (who.status >= 200 && who.status < 300) {
+          const ct = who.headers && who.headers.get ? who.headers.get('content-type') : null;
+          // 로그인 HTML이 아니라 JSON이고, 실제 사용자 식별자가 있으면 "인증됨" 확정.
+          if (ct && /json/i.test(ct)) {
+            const body = got.body;
+            const uid = body && body.result && (body.result.user_sys_id || body.result.user_name || body.result.sys_id);
+            authed = !!uid;
+          }
+        }
+      } catch (_) { authed = false; }
+      if (authed) {
+        cfg.token.value = gck; cfg.token.expiry = Date.now() + TOKEN_TTL_MS;
+        window._gck = gck; window._gckExpiry = cfg.token.expiry;
+        console.log('[CSMSession] itsm sys_user 403(ACL)이나 current_user로 인증 확인 — g_ck 유지:', gck.slice(0, 8) + '...');
+        return { state: 'valid' };
+      }
+      // 인증 증거 없음 → 진짜 미인증. 토큰 폐기하고 로그인 유도.
+      cfg.token.value = null; cfg.token.expiry = 0; window._gck = null; window._gckExpiry = 0;
+      console.log('[CSMSession] itsm 403 + current_user 실패 → 미인증으로 판정, 토큰 폐기');
+      return { state: 'invalid' };
     }
     const state = classifyProbe({
       status: probe.status, type: probe.type, finalUrl: probe.url,
@@ -365,14 +412,33 @@
         } catch (_) { /* 재확인 실패는 무시하고 평소 확보로 진행 */ }
 
         // #1: cross-instance lease — 다른 popup 인스턴스가 이미 활성 탭을 로그인으로 보내는 중이면
-        //   내가 또 redirect 해서 그 흐름을 덮지 않는다. 락을 못 얻으면 redirect 없이 폴링만 해
-        //   상대 인스턴스의 로그인 완료를 함께 기다린다(세션은 공유 쿠키라 완료되면 내 프로브도 valid).
+        //   내가 또 redirect 해서 그 흐름을 덮지 않는다. 락을 못 얻으면 redirect 없이 폴링하되,
+        //   폴링 중 주기적으로 lease 재획득을 시도한다 → 상대가 해제/만료(죽은 popup 포함)하면 내가
+        //   이어받아 redirect 해 "현재 요청"을 자동 복구한다(Codex #1: 양보 후 영구 실패 방지).
         let holdsLease = false;
         try { holdsLease = await acquireRedirectLease(); } catch (_) { holdsLease = true; /* lease 실패 시 보수적으로 진행 */ }
         if (!holdsLease) {
           report(key, 'waiting');
-          const ok = await pollUntilValid(cfg, Date.now() + SESSION_TIMEOUT_MS);
-          return ok;
+          const deadline = Date.now() + SESSION_TIMEOUT_MS;
+          while (Date.now() < deadline) {
+            // 상대 인스턴스의 로그인이 완료되면 공유 쿠키로 내 프로브도 valid 가 된다.
+            let st;
+            try { st = await cfg.probe(cfg); } catch (_) { st = { state: 'invalid' }; }
+            if (st && st.state === 'valid') return true;
+            // 상대가 lease 를 놓았으면(해제/만료) 내가 이어받아 redirect.
+            let got = false;
+            try { got = await acquireRedirectLease(); } catch (_) { got = false; }
+            if (got) {
+              try {
+                const r2 = await acquireRedirect(cfg);
+                if (r2 === 'redirected') return await pollUntilValid(cfg, Date.now() + SESSION_TIMEOUT_MS);
+                if (r2 === 'skip-idp')  return await pollUntilValid(cfg, Date.now() + IDP_WAIT_MS);
+                return false;
+              } finally { try { await releaseRedirectLease(); } catch (_) {} }
+            }
+            await _sleep(POLL_INTERVAL_MS);
+          }
+          return false;
         }
         try {
           const r = await acquireRedirect(cfg);

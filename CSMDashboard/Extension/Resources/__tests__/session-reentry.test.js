@@ -68,27 +68,46 @@ async function test(name, fn) { await fn(); pass++; console.log('  ✓', name); 
     assert.strictEqual(S._idpState('https://itsm.services.sap/now'), 'not-idp');
   });
 
-  // ── #7: g_ck 있음 + sys_user 403 → valid(토큰 유지) ──
-  console.log('#7 sys_user 403(ACL) = 세션 유효(토큰 유지):');
-  await test('login.do에 g_ck 있고 sys_user 403 → state=valid, 토큰 보존', async () => {
-    let probedUser = false;
+  // ── #7: sys_user 403 → current_user 로 ACL거부(인증됨) vs 인증실패 구분 ──
+  console.log('#7 sys_user 403: current_user 인증 증거로 구분:');
+  await test('403 + current_user 성공(uid 있음) → valid, 토큰 유지', async () => {
     const fetch = async (url) => {
-      if (url.includes('login.do')) {
-        return { status: 200, type: 'basic', text: async () => "var g_ck='REALGCK01';", headers: { get: () => 'text/html' }, url };
-      }
-      if (url.includes('sys_user')) {
-        probedUser = true;
-        return { status: 403, type: 'basic', text: async () => 'ACL', headers: { get: () => 'application/json' }, url };
-      }
+      if (url.includes('login.do')) return { status: 200, type: 'basic', text: async () => "var g_ck='REALGCK01';", headers: { get: () => 'text/html' }, url };
+      if (url.includes('sys_user')) return { status: 403, type: 'basic', text: async () => 'ACL', headers: { get: () => 'application/json' }, url };
+      if (url.includes('current_user')) return { status: 200, type: 'basic', json: async () => ({ result: { user_sys_id: 'U1', user_name: 'me' } }), text: async () => '{}', headers: { get: () => 'application/json' }, url };
       return { status: 200, type: 'basic', text: async () => '{}', headers: { get: () => 'application/json' }, url };
     };
     const { S } = loadSession({ fetch });
     const res = await S._itsmProbe(S._SYSTEMS.itsm);
-    assert.strictEqual(probedUser, true, 'sys_user 프로브는 실행돼야');
-    assert.strictEqual(res.state, 'valid', '403(ACL)이어도 세션은 valid');
-    assert.strictEqual(S.getToken('itsm'), 'REALGCK01', '토큰은 유지돼야(폐기 금지)');
+    assert.strictEqual(res.state, 'valid', 'current_user로 인증 확인되면 valid');
+    assert.strictEqual(S.getToken('itsm'), 'REALGCK01', '토큰 유지');
   });
-  await test('sys_user 401 → invalid, 토큰 폐기 (진짜 끊김은 그대로 처리)', async () => {
+  await test('403 + current_user 도 실패(익명 g_ck) → invalid, 토큰 폐기', async () => {
+    // Codex P1 재현: 미로그인 login.do 도 익명 g_ck 를 준다. 이때 403을 valid로 단정하면 안 됨.
+    const fetch = async (url) => {
+      if (url.includes('login.do')) return { status: 200, type: 'basic', text: async () => "g_ck='ANON0001';", headers: { get: () => 'text/html' }, url };
+      if (url.includes('sys_user')) return { status: 403, type: 'basic', text: async () => 'User Not Authenticated', headers: { get: () => 'application/json' }, url };
+      if (url.includes('current_user')) return { status: 401, type: 'basic', json: async () => ({}), text: async () => '', headers: { get: () => 'application/json' }, url };
+      return { status: 200, type: 'basic', text: async () => '{}', headers: { get: () => null }, url };
+    };
+    const { S } = loadSession({ fetch });
+    const res = await S._itsmProbe(S._SYSTEMS.itsm);
+    assert.strictEqual(res.state, 'invalid', '인증 증거 없으면 invalid(익명 g_ck valid 오판 방지)');
+    assert.strictEqual(S.getToken('itsm'), null, '익명 토큰 폐기');
+  });
+  await test('403 + current_user 가 로그인 HTML(비 JSON) → invalid', async () => {
+    const fetch = async (url) => {
+      if (url.includes('login.do')) return { status: 200, type: 'basic', text: async () => "g_ck='ANON';", headers: { get: () => 'text/html' }, url };
+      if (url.includes('sys_user')) return { status: 403, type: 'basic', text: async () => '', headers: { get: () => 'application/json' }, url };
+      if (url.includes('current_user')) return { status: 200, type: 'basic', json: async () => { throw new Error('not json'); }, text: async () => '<html>login</html>', headers: { get: () => 'text/html' }, url };
+      return { status: 200, type: 'basic', text: async () => '{}', headers: { get: () => null }, url };
+    };
+    const { S } = loadSession({ fetch });
+    const res = await S._itsmProbe(S._SYSTEMS.itsm);
+    assert.strictEqual(res.state, 'invalid', 'current_user가 HTML이면 미인증');
+    assert.strictEqual(S.getToken('itsm'), null);
+  });
+  await test('sys_user 401 → invalid, 토큰 폐기 (진짜 끊김)', async () => {
     const fetch = async (url) => {
       if (url.includes('login.do')) return { status: 200, type: 'basic', text: async () => "g_ck='X';", headers: { get: () => 'text/html' }, url };
       if (url.includes('sys_user')) return { status: 401, type: 'basic', text: async () => '', headers: { get: () => 'application/json' }, url };
@@ -98,6 +117,17 @@ async function test(name, fn) { await fn(); pass++; console.log('  ✓', name); 
     const res = await S._itsmProbe(S._SYSTEMS.itsm);
     assert.strictEqual(res.state, 'invalid');
     assert.strictEqual(S.getToken('itsm'), null, '401은 세션끊김 → 토큰 폐기');
+  });
+  await test('sys_user 200 정상 → valid (회귀)', async () => {
+    const fetch = async (url) => {
+      if (url.includes('login.do')) return { status: 200, type: 'basic', text: async () => "g_ck='GOOD1234';", headers: { get: () => 'text/html' }, url };
+      if (url.includes('sys_user')) return { status: 200, type: 'basic', text: async () => '{"result":[]}', headers: { get: () => 'application/json' }, url };
+      return { status: 200, type: 'basic', text: async () => '{}', headers: { get: () => 'application/json' }, url };
+    };
+    const { S } = loadSession({ fetch });
+    const res = await S._itsmProbe(S._SYSTEMS.itsm);
+    assert.strictEqual(res.state, 'valid');
+    assert.strictEqual(S.getToken('itsm'), 'GOOD1234');
   });
 
   // ── #1: cross-instance 리다이렉트 lease ──
@@ -137,6 +167,24 @@ async function test(name, fn) { await fn(); pass++; console.log('  ✓', name); 
     const { S } = loadSession({ fetch });
     await assert.rejects(() => S._fetchWithTimeout('https://x/', {}, 30), /aborted|abort/i);
     assert.strictEqual(aborted, true, 'signal.abort 이 호출돼야');
+  });
+  await test('readAs 지정 시 body 정지(text 안 끝남)도 타임아웃으로 끝난다', async () => {
+    // 헤더는 즉시 오지만 body(text())가 영영 안 끝나는 서버 재현 → signal.abort 가 body도 끊어야.
+    let aborted = false;
+    const fetch = (url, opts) => {
+      const resp = {
+        status: 200, type: 'basic',
+        headers: { get: () => 'application/json' },
+        text: () => new Promise((_, rej) => { if (opts && opts.signal) opts.signal.addEventListener('abort', () => { aborted = true; rej(new Error('aborted')); }); }),
+      };
+      return Promise.resolve(resp);
+    };
+    const { S } = loadSession({ fetch });
+    // body 읽기가 abort 로 거부되면 fetchWithTimeout 은 body=null 로 복귀(내부 try/catch) → resp 반환.
+    const got = await S._fetchWithTimeout('https://x/', {}, 30, 'text');
+    assert.ok(got && got.resp, 'resp 는 반환');
+    assert.strictEqual(got.body, null, 'body 정지는 null 로 귀결(영구 pending 아님)');
+    assert.strictEqual(aborted, true, 'body 읽기 signal.abort 호출돼야');
   });
 
   // ── 회귀: classifyProbe 핵심 (기존 계약 유지) ──

@@ -1121,6 +1121,11 @@ async function renderFavouriteList() {
   const startKey = selectedOwnerKey;
 
   await loadFavourites();
+  // #2(P2): watch 상태(buildCaseItemHtml의 watching)는 myEmail 에 의존한다. init 에서 선제
+  //   loadMyUser 를 뺐으므로, Favourite 케이스를 ITSM 기능으로서 렌더하기 직전에 lazy 로 사용자
+  //   정보를 확보해야 "이미 구독 중"이 watching=false 로 잘못 그려지고 재클릭이 구독해제 대신
+  //   같은 이메일을 다시 PATCH 하는 회귀를 막는다.
+  if (!myEmail) await loadMyUser().catch(() => {});
 
   // ⚠️ 탭 변경 감지 → 렌더링 중단
   if (selectedOwnerKey !== startKey) {
@@ -1453,6 +1458,9 @@ async function renderCaseList(cases) {
     showView('empty');
     return;
   }
+
+  // #2(P2): watch 상태 계산에 myEmail 필요 → 렌더 직전 lazy 확보(init 선제 loadMyUser 제거 보완).
+  if (!myEmail) await loadMyUser().catch(() => {});
 
   list.innerHTML = cases.map(c => buildCaseItemHtml(c)).join('');
 
@@ -4684,8 +4692,13 @@ window.CSMSession.registerSystem({
   probe: async cfg => {
     const request = self.One360DatablockCompat.buildMetadataProbe('account');
     let r;
-    try { r = await fetch(request.url, { method: 'GET', credentials: 'include', redirect: 'manual', headers: { Accept: 'application/json' } }); }
+    // #3: 프로브 fetch에 타임아웃. 세션 없으면 응답이 영영 안 와 probing 에서 블록되고 _probePromise/
+    //   _ssoPromise 가 영구 pending → 확보 체인 전체가 멈춘다. AbortController 로 10초 상한.
+    const pc = new AbortController();
+    const pt = setTimeout(() => { try { pc.abort(); } catch (_) {} }, 10000);
+    try { r = await fetch(request.url, { method: 'GET', credentials: 'include', redirect: 'manual', signal: pc.signal, headers: { Accept: 'application/json' } }); }
     catch (_) { return { state: 'invalid' }; }
+    finally { clearTimeout(pt); }
     const state = window.CSMSession._classifyProbe({ status: r.status, type: r.type, finalUrl: r.url,
       ssoDomainsRe: cfg.ssoDomainsRe, contentType: r.headers && r.headers.get ? r.headers.get('content-type') : null });
     if (state === 'valid') { cfg.token.value = 'probe-ok'; cfg.token.expiry = Date.now() + window.CSMSession.PROBE_OK_TTL_MS; }
@@ -4783,11 +4796,19 @@ async function one360Fetch(dbId, payload, host = ONE360_HOST, version = '453') {
     }
   }
   if (!r.ok) {
+    // #4(P2): 재시도 응답도 세션실패면 방금 생긴 낙관 캐시를 폐기하고 종료한다. 안 그러면 실패가
+    //   확인된 상태인데 다음 호출의 첫 ensureSession 이 probe-ok 캐시로 거짓 통과한다.
+    if (r.status === 401 || r.status === 403 || r.status === 400 || r.status === 405
+        || r.type === 'opaqueredirect' || r.status === 0) {
+      window.CSMSession.invalidate('one360');
+    }
     const txt = await r.text().catch(() => '');
     throw new Error(`ONE360 ${r.status}: ${txt.slice(0, 200)}`);
   }
   const ct = r.headers && r.headers.get ? r.headers.get('content-type') : null;
   if (ct && /text\/html/i.test(ct)) {
+    // 재시도 후에도 로그인 HTML → 세션 확립 실패. 캐시 폐기 후 throw(다음 호출이 캐시로 거짓 통과 방지).
+    window.CSMSession.invalidate('one360');
     throw new Error('ONE360 로그인 필요(HTML 응답)');
   }
   const data = await r.json();
