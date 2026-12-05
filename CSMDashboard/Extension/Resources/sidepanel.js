@@ -931,17 +931,23 @@ async function itsmRequest(path, options = {}, retried = false) {
   return response;
 }
 
-async function itsmFetch(path, _retried = false) {
-  console.log('[CSM] itsmFetch →', path.slice(0, 100), '_retried=', _retried);
+// #5: 두 가지 "재시도"를 분리한다.
+//   _retried        = 실제 API 요청을 보낸 뒤 세션 끊김(401 등)으로 1회 재확보+재요청했는가.
+//   _tokenAcquired  = 토큰이 없어 ensureSession 으로 확보한 뒤 재진입했는가(아직 요청은 0회).
+//   종전엔 토큰 확보 재진입에도 _retried=true 를 써서, 정작 "요청 후 첫 401" 때 재확보·invalidate 를
+//   건너뛰고 즉시 실패했다. 토큰 확보는 요청 재시도 예산을 소비하면 안 된다.
+async function itsmFetch(path, _retried = false, _tokenAcquired = false) {
+  console.log('[CSM] itsmFetch →', path.slice(0, 100), '_retried=', _retried, '_tokenAcquired=', _tokenAcquired);
 
   const ITSM_BASE = 'https://itsm.services.sap';
 
   // g_ck 획득 — 매니저에 위임.
   let gck = window.CSMSession.getToken('itsm');
   if (!gck) {
-    if (!_retried) {
+    if (!_tokenAcquired) {
       const ok = await window.CSMSession.ensureSession('itsm');
-      if (ok) return itsmFetch(path, true);
+      // 토큰 확보 재진입: _retried 는 그대로 보존(요청 재시도 예산 미소비), _tokenAcquired 만 올려 무한루프 방지.
+      if (ok) return itsmFetch(path, _retried, true);
     }
     throw new Error('ITSM 세션 없음');
   }
@@ -968,7 +974,7 @@ async function itsmFetch(path, _retried = false) {
         // g_ck 캐시가 TTL 내지만 세션이 실제로 끊겼다 → 폐기해야 재확보가 캐시로 거짓 통과하지 않음.
         window.CSMSession.invalidate('itsm');
         const ok = await window.CSMSession.ensureSession('itsm');
-        if (ok) return itsmFetch(path, true);
+        if (ok) return itsmFetch(path, true, true);  // #5: 요청 재시도 1회 소비 + 토큰 보유 표시
       }
       throw new Error('ITSM 인증 실패');
     }
@@ -998,7 +1004,7 @@ async function itsmFetch(path, _retried = false) {
       // g_ck 캐시가 TTL 내지만 세션이 실제로 끊겼다 → 폐기해야 재확보가 캐시로 거짓 통과하지 않음.
       window.CSMSession.invalidate('itsm');
       const ok = await window.CSMSession.ensureSession('itsm');
-      if (ok) return itsmFetch(path, true);
+      if (ok) return itsmFetch(path, true, true);  // #5: 요청 재시도 1회 소비 + 토큰 보유 표시
     }
     throw new Error('ITSM 인증 실패');
   }
@@ -3323,7 +3329,10 @@ async function init() {
     });
   }
 
-  loadMyUser().catch(() => {});
+  // #2: 시작 시 loadMyUser()를 호출하지 않는다. loadMyUser는 itsmFetch→ensureSession('itsm')을
+  //   선제로 돌려, ONE360만 보려고 연 재오픈에서도 ITSM 세션 확보를 시작하고(활성 탭이 ONE360면
+  //   redirect 못 걸고) 다른 패널의 로그인 흐름과 경쟁하게 만든다. 내 사용자 정보가 실제로 필요한
+  //   ITSM 기능 진입 시점(watchlist 등, 이미 해당 지점들에 loadMyUser 호출 존재)에만 lazy 로 부른다.
   loadFavourites();
   loadSeenStates();
 
@@ -4757,8 +4766,15 @@ async function one360Fetch(dbId, payload, host = ONE360_HOST, version = '453') {
     throw new Error(`ONE360 네트워크 오류: ${e.message}`);
   }
   // ensureSession 직후 세션이 끊긴 희박한 경우 1회 재확보 + 재시도.
-  if (r.type === 'opaqueredirect' || r.status === 0
-      || r.status === 401 || r.status === 403) {
+  // #4: 끊긴 세션은 opaqueredirect/0/401/403 말고도 "200 + 로그인 HTML"(서버가 로그인 폼을 200으로
+  //   반환), 400/405(SSO ACS에 GET 착지 등)로도 온다. 이들까지 인증실패로 보고 낙관 캐시를 폐기하지
+  //   않으면, 5분 PROBE_OK_TTL 동안 끊긴 세션으로 계속 거짓 성공(빈 결과/로그인 HTML)한다.
+  const _ct0 = r.headers && r.headers.get ? r.headers.get('content-type') : null;
+  const _looksLoginHtml = r.ok && _ct0 && /text\/html/i.test(_ct0);
+  const sessionBroken = r.type === 'opaqueredirect' || r.status === 0
+      || r.status === 400 || r.status === 401 || r.status === 403 || r.status === 405
+      || _looksLoginHtml;
+  if (sessionBroken) {
     // 낙관 캐시('probe-ok')가 거짓 통과하지 않도록 재확보 전에 즉시 폐기(안 하면 1단계가 또 통과→무한 재시도).
     window.CSMSession.invalidate('one360');
     if (await window.CSMSession.ensureSession('one360')) {
