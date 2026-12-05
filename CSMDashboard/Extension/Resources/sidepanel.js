@@ -5000,53 +5000,19 @@ async function one360GetConsumptionTrend(accountId, saId, metricId) {
   return { ok: true, rows };
 }
 
-// ONE360 Cloud Reporting royalty(CPEA/BTPEA/PAYGO) — subscription datablock에 없는 사용량기반 소비.
-//   reporting.ondemand.com/sap/crp/cdo 에서 Royalties.xlsx 를 직접 GET(credentials:'include')한다.
-//   파싱·집계는 window.RoyaltyCore(= claude-scripts one360-cloud-reporting.js SSOT 포팅, popup.html 로드).
-//   🚧 모바일 보류(2026-11): 아이폰에서 reporting.ondemand.com 접속 자체가 불가(네트워크/서버 쪽,
-//   코드 무관)해 호출부(loadConsumption)에서 이 함수 호출을 주석 처리해 둠. reporting 이 복구되면
-//   그 주석을 해제해 재개한다. 이 함수 자체는 복구 시 그대로 쓰도록 보존(검증된 로직).
-//   실패해도 {ok:false, reason}만 반환 — Consumption 의 subscription 섹션은 독립적으로 표시된다.
-async function one360GetRoyalty(crmId, months = 6) {
-  if (typeof window.RoyaltyCore === 'undefined' || typeof window.XLSX === 'undefined') {
-    return { ok: false, reason: 'XLSX_NOT_LOADED' };
-  }
-  // reporting 세션 확보: 없으면 ensureSession('reporting')이 활성 탭을 reporting 으로 redirect 해
-  //   로그인(SSO)을 시킨 뒤 쿠키를 만든다. one360/itsm 과 동일한 방식.
-  try { await window.CSMSession.ensureSession('reporting'); } catch (_) { /* 실패해도 기존 쿠키로 시도 */ }
-  const { dateFrom, dateEnd } = window.RoyaltyCore.monthRangeToDates(months);
-  const crm = window.RoyaltyCore.padCrm(crmId);
-  const params = new URLSearchParams({
-    type: 'CRP_HCP', list: '162', period_type: 'mp',
-    date: dateFrom, date_from: dateFrom, dateend: dateEnd,
-    customer_id: crm, csv: 'X', csv_id: 'crp_hcp_162',
-  });
-  const url = `https://reporting.ondemand.com/sap/crp/cdo?${params.toString()}`;
-  let r;
-  // 타임아웃: 서버가 느려도 UI 가 안 막히게 15초 상한.
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 15000);
+// ONE360 BTP Credit(CPEA/BTPEA/PAYGO) — subscription datablock에 없는 사용량기반 소비.
+//   royalty(reporting.ondemand.com XLSX) 대체(2026-12): 크롬 ext 와 동형으로 relay 캐시의 credit
+//   usageBased 를 그대로 쓴다. credit shape = { ok, reason, balanceTrend[], serviceByMonth[], lineItems[] }.
+//   사파리(iOS)는 credit live datablock 경로가 아직 없으므로 캐시 HIT 에서만 데이터가 온다
+//   (pinned/동적편입 고객은 캐시에 있음). 캐시 MISS 면 {ok:false, reason:'NOT_FETCHED'} —
+//   creditFailHint(ONE360 SSO 기준, 사내 VPN 문구 없음)로 안내된다.
+async function one360GetCredit(crmId) {
+  // read-through: consumption 캐시 HIT 이면 adapted.usageBased(credit shape)를 그대로 반환.
   try {
-    r = await fetch(url, { method: 'GET', credentials: 'include', signal: ctrl.signal });
-  } catch (e) {
-    return { ok: false, reason: ctrl.signal.aborted ? 'TIMEOUT' : `NETWORK_${e.message}` };
-  } finally {
-    clearTimeout(timer);
-  }
-  const ct = r.headers && r.headers.get ? r.headers.get('content-type') : null;
-  if (!r.ok) return { ok: false, reason: `HTTP_${r.status}` };
-  if (ct && /text\/html/i.test(ct)) return { ok: false, reason: 'AUTH_HTML_LOGIN' };
-  let agg;
-  try {
-    const buf = await r.arrayBuffer();
-    const lineItems = window.RoyaltyCore.parseRoyaltiesXlsx(buf, { XLSX: window.XLSX });
-    agg = window.RoyaltyCore.aggregateRoyalties(lineItems);
-  } catch (e) {
-    return { ok: false, reason: `PARSE_${e.message}` };
-  }
-  const latestMonth = agg.rows.length
-    ? agg.rows.map(x => x.yearMonth || '').sort().slice(-1)[0] : '';
-  return { ok: true, rows: agg.rows, totalEur: agg.totalEur, excluded: agg.excluded, latestMonth };
+    const adapted = await one360ConsumptionCacheGet(crmId);
+    if (adapted && adapted.usageBased && adapted.usageBased.ok) return adapted.usageBased;
+  } catch (_) { /* 캐시 실패는 조용히 무시 → NOT_FETCHED */ }
+  return { ok: false, reason: 'NOT_FETCHED' };
 }
 
 async function one360GetCACV(accountId, saFilter, year) {
@@ -6448,15 +6414,14 @@ async function loadConsumption() {
       }));
       if (isStale()) return;
 
-      // royalty(Cloud Reporting, CPEA/BTPEA/PAYGO) — subscription 과 별개 소스.
-      //   reporting.ondemand.com 은 사내망 전용 → 사내 VPN 연결 시 조회된다. 미접속이면
-      //   쿠키 없음/HTTP/로그인HTML 로 실패하고, 그때 appendRoyaltyDiag 가 "VPN 연결 필요" 안내를 띄운다.
-      //   (과거 '모바일 조회 불가'로 영구 보류했으나, 원인이 VPN 미접속임이 확인돼 기능 복구.)
+      // BTP Credit(CPEA/BTPEA/PAYGO) — subscription 과 별개 소스. royalty(reporting.ondemand.com)
+      //   대체: relay 캐시의 credit usageBased 를 쓴다(크롬 ext 와 동형). 캐시 HIT 이면 실제 데이터,
+      //   MISS 면 ok:false → creditFailHint(VPN 문구 없음)로 안내. subscription 섹션과 독립 표시.
       _consumptionAll = { rows, accountId, guId, crmId: _crmId, trendByMetric, usageBased: { ok: false, reason: 'NOT_FETCHED' } };
       if (isStale()) return;
-      renderConsumption(); // subscription/trend 먼저 표시(royalty 는 비동기로 뒤이어 갱신)
+      renderConsumption(); // subscription/trend 먼저 표시(credit 은 비동기로 뒤이어 갱신)
 
-      one360GetRoyalty(_crmId, 12).then(rr => {
+      one360GetCredit(_crmId).then(rr => {
         if (!_consumptionAll || _consumptionAll.crmId !== _crmId) return; // 그새 다른 고객으로 교체됨
         _consumptionAll.usageBased = rr || { ok: false, reason: 'NOT_FETCHED' };
         if (!isStale()) renderConsumption();
@@ -6487,14 +6452,13 @@ function renderConsumption() {
   const metrics = (_consumptionAll.rows || []).filter(row => bucketMatches(row, activeSaNames));
 
   if (!metrics.length) {
-    // subscription 메트릭이 없어도 royalty(CPEA/BTPEA/PAYGO)는 따로 있을 수 있음 → royalty만 표시.
-    //   SA 필터를 BTP만으로 바꾼 경우가 이 경로 → appendRoyaltyDiag 를 함께 불러야
-    //   royalty 실패 시에도 '빈 화면'이 아니라 'VPN 연결 필요' 안내가 뜬다(정상 render 경로와 동일).
-    const onlyRoyalty = [];
-    appendUsageBasedSection(onlyRoyalty, _consumptionAll.usageBased, activeSaNames);
-    appendRoyaltyDiag(onlyRoyalty, _consumptionAll.usageBased, activeSaNames);
-    if (onlyRoyalty.length) {
-      resetRootPanel('consumption', `${_selectedAccount.name} — Consumption`, onlyRoyalty);
+    // subscription 메트릭이 없어도 BTP Credit(CPEA/BTPEA/PAYGO)은 따로 있을 수 있음 → credit만 표시.
+    //   SA 필터를 BTP만으로 바꾼 경우가 이 경로. appendUsageBasedSection 이 실패(ok:false)도
+    //   creditFailHint 안내 섹션으로 자체 처리하므로 별도 diag 호출 불필요.
+    const onlyCredit = [];
+    appendUsageBasedSection(onlyCredit, _consumptionAll.usageBased, activeSaNames);
+    if (onlyCredit.length) {
+      resetRootPanel('consumption', `${_selectedAccount.name} — Consumption`, onlyCredit);
     } else {
       body.innerHTML = '<div style="color: var(--text-muted); font-size: 12px;">사용량 데이터가 없습니다.</div>';
       resetRootPanel('consumption', `${_selectedAccount.name} — Consumption`, []);
@@ -6578,10 +6542,9 @@ function renderConsumption() {
     };
   });
 
-  // Usage-based (CPEA/BTPEA/PAYGO) royalty 섹션 — subscription 섹션 뒤에 append. BTP 선택 시만.
+  // Usage-based (BTP Credit, CPEA/BTPEA/PAYGO) 섹션 — subscription 섹션 뒤에 append. BTP 선택 시만.
+  //   실패(ok:false)도 appendUsageBasedSection 이 creditFailHint 안내로 자체 처리(별도 diag 불필요).
   appendUsageBasedSection(sections, _consumptionAll.usageBased, activeSaNames);
-  // 🔧 진단(임시): royalty가 실패/빈 경우 사유를 한 줄로 노출(아이폰 콘솔을 못 보므로 화면에서 확인).
-  appendRoyaltyDiag(sections, _consumptionAll.usageBased, activeSaNames);
 
   resetRootPanel('consumption', `${_selectedAccount.name} — Consumption`, sections);
 }
@@ -6592,112 +6555,129 @@ function fmtEur(n) {
   return '€' + v.toLocaleString('en-US', { maximumFractionDigits: 0 });
 }
 
-// usageBased(royalty) → "사용량 — BTP (CPEA/BTPEA/PAYGO)" 섹션 1개를 sections에 push.
-//   최신월 상위 10개(EUR desc) + 최신월 합계. BTP 선택 시에만(아무것도 선택 안 됐으면 전체로 간주).
-//   csm-dashboard-ext / sap-notepad / one360_mod와 동형. 합계는 최신월 전체(조회 전체 합 아님).
+// usageBased(= ONE360 BTP credit shape) → "사용량 — BTP Credit" 섹션 1개를 sections에 push.
+//   credit shape(정본): { source:'one360-btp-credit', ok, reason,
+//     balanceTrend:[{bill-month-1, OPENING/USED/CLOSING_BALANCE_FINANCIAL_RESTRICTION, OVERAGE_...}],
+//     serviceByMonth:[{SERVICE_SHORT_NAME, RATED_AMOUNT_EUR}] }.
+//   ⚠️ serviceByMonth 엔 month 필드 없음(최신 billed month 스냅샷) → 서비스별 "월별 추이"는 불가,
+//     최신월 스냅샷 top10 만 표시. 월별 추이는 balanceTrend(OPENING/USED/CLOSING/OVERAGE)로 렌더.
+//   royalty(reporting.ondemand.com) 대체 — 크롬 ext sidepanel.js appendUsageBasedSection 과 동형.
+//   (수정 시 크롬과 함께 바꾼다.) BTP 선택 시에만. 실패(ok:false)여도 creditFailHint 안내 섹션으로.
 function appendUsageBasedSection(sections, ub, activeSaNames) {
-  if (!ub || !ub.ok || !Array.isArray(ub.rows) || !ub.rows.length) return;
   const anySelected = activeSaNames && (activeSaNames.bdc || activeSaNames.btp || activeSaNames.other);
   if (anySelected && !activeSaNames.btp) return;
-  const latestMonth = ub.latestMonth || ub.rows.map(r => r.yearMonth || '').sort().slice(-1)[0];
-  const monthRows = ub.rows.filter(r => r.yearMonth === latestMonth && (Number(r.amountEur) || 0) > 0);
-  // 최신월 합계는 양수만 집계(monthRows 기준, 음수 제외)
-  const monthTotal = Math.round(monthRows.reduce((s, r) => s + (Number(r.amountEur) || 0), 0) * 100) / 100;
-  const top = monthRows
-    .sort((a, b) => (Number(b.amountEur) || 0) - (Number(a.amountEur) || 0))
-    .slice(0, 10);
-  const moreTxt = top.length < monthRows.length ? ` · 상위 ${top.length}/${monthRows.length}개` : '';
 
-  // 월별 합계 추이 — 양수 금액이 있는 월만 포함(0원·미집계 월 레이블 제거)
-  const allMonths = [...new Set(
-    ub.rows.filter(r => (Number(r.amountEur) || 0) > 0).map(r => r.yearMonth).filter(Boolean)
-  )].sort();
-  const monthTotals = allMonths.map(m =>
-    Math.round(ub.rows.filter(r => r.yearMonth === m).reduce((s, r) => s + (Number(r.amountEur) || 0), 0))
-  );
+  // 실패 경로 — reason을 사람이 읽을 안내로. credit 은 ONE360 SSO 공유라 VPN 안내는 쓰지 않는다.
+  if (!ub || !ub.ok) {
+    sections.push({
+      title: '사용량 — BTP Credit (CPEA/BTPEA/PAYGO)',
+      group: 'consumption',
+      sa: 'BTP',
+      blocks: [{ kind: 'text', text: creditFailHint(ub && ub.reason) }]
+    });
+    return;
+  }
 
-  // allMonths가 없으면(전 기간 모두 0) 표시할 것 없음
-  if (!allMonths.length) return;
+  const balanceTrend = Array.isArray(ub.balanceTrend) ? ub.balanceTrend : [];
+  const serviceByMonth = Array.isArray(ub.serviceByMonth) ? ub.serviceByMonth : [];
 
-  // 서비스별 드릴다운 — 최신월 상위 10 서비스로 제한(루트 목록과 일치)하되 과거 데이터는 전부 조회
-  const serviceKeys = top.map(r => `${r.serviceName || ''}|||${r.metricName || ''}`);
-  const detailSections = serviceKeys.map(key => {
-    const [svc, metric] = key.split('|||');
-    const pts = allMonths.map(m =>
-      ub.rows.find(r => r.yearMonth === m && r.serviceName === svc && r.metricName === metric)
-    );
-    return {
-      title: `${svc} · ${metric}`,
+  // ── 월별 잔액 추이(balanceTrend) — bill-month-1 오름차순 ──
+  const bNorm = ym => String(ym == null ? '' : ym).replace(/\D/g, '').slice(0, 6);
+  const balPts = balanceTrend
+    .map(r => ({
+      ym: bNorm(r['bill-month-1'] || r.BILL_END_DATE),
+      opening: Number(r.OPENING_BALANCE_FINANCIAL_RESTRICTION || 0),
+      used: Number(r.USED_CLOUD_CREDIT_FINANCIAL_RESTRICTION || 0),
+      closing: Number(r.CLOSING_BALANCE_FINANCIAL_RESTRICTION || 0),
+      overage: Number(r.OVERAGE_FINANCIAL_RESTRICTION || 0),
+    }))
+    .filter(p => p.ym.length === 6)
+    .sort((a, b) => a.ym.localeCompare(b.ym));
+  const balMonths = balPts.map(p => fmtMonth(p.ym));
+
+  // ── 서비스별(최신월) 스냅샷 top10 — RATED_AMOUNT_EUR 내림차순, 양수만 ──
+  const svc = serviceByMonth
+    .map(r => ({ name: r.SERVICE_SHORT_NAME || '(미상)', eur: Number(r.RATED_AMOUNT_EUR || 0) }))
+    .filter(s => s.eur > 0)
+    .sort((a, b) => b.eur - a.eur);
+  const svcTop = svc.slice(0, 10);
+  const svcTotal = Math.round(svc.reduce((s, r) => s + r.eur, 0) * 100) / 100;
+  const latestMonth = ub.latestMonth || (balPts.length ? balPts[balPts.length - 1].ym : '');
+
+  // 표시할 것이 아무것도 없으면(balance·service 전부 빈) 조용히 넘어감.
+  if (!balPts.length && !svcTop.length) return;
+
+  const rootBlocks = [];
+  // ① 월별 Used(소비) 추이 차트
+  if (balMonths.length > 1) {
+    rootBlocks.push({
+      kind: 'chart', mode: 'bar', valueFmt: 'eur', showAxis: true,
+      labels: balMonths,
+      series: [{ label: '월별 Used(소비, EUR)', values: balPts.map(p => Math.round(p.used)), tone: 'ok' }]
+    });
+  }
+  // ② 서비스별(최신월) top10
+  if (svcTop.length) {
+    rootBlocks.push({ kind: 'kv', rows: svcTop.map(s => ({ label: s.name, value: fmtEur(s.eur) })) });
+    rootBlocks.push({ kind: 'text', text: `${latestMonth ? latestMonth + ' ' : ''}서비스별 소비 합계 ${fmtEur(svcTotal)}${svcTop.length < svc.length ? ` · 상위 ${svcTop.length}/${svc.length}개 서비스` : ''}` });
+  } else if (balPts.length) {
+    const last = balPts[balPts.length - 1];
+    rootBlocks.push({ kind: 'text', text: `${latestMonth ? latestMonth + ' ' : ''}잔액 ${fmtEur(last.closing)} (Used ${fmtEur(last.used)}${last.overage > 0 ? ` · Overage ${fmtEur(last.overage)}` : ''})` });
+  }
+
+  // ── 드릴다운: 잔액추이(Opening/Used/Closing/Overage) 월별 ──
+  const detailSections = [];
+  if (balPts.length) {
+    detailSections.push({
+      title: '크레딧 잔액 추이',
+      blocks: [
+        { kind: 'chart', mode: 'line', valueFmt: 'eur', showAxis: true,
+          labels: balMonths,
+          series: [
+            { label: 'Opening', values: balPts.map(p => Math.round(p.opening)), tone: 'muted' },
+            { label: 'Used', values: balPts.map(p => Math.round(p.used)), tone: 'ok' },
+            { label: 'Closing', values: balPts.map(p => Math.round(p.closing)), tone: 'warn' },
+          ] },
+        { kind: 'table', columns: ['월', 'Opening', 'Used', 'Closing', 'Overage'],
+          rows: balPts.map(p => [
+            fmtMonth(p.ym), fmtEur(p.opening), fmtEur(p.used), fmtEur(p.closing),
+            p.overage > 0 ? fmtEur(p.overage) : '-',
+          ]) }
+      ]
+    });
+  }
+  if (svcTop.length) {
+    detailSections.push({
+      title: `서비스별 소비${latestMonth ? ` (${latestMonth})` : ''}`,
       blocks: [
         { kind: 'chart', mode: 'bar', valueFmt: 'eur', showAxis: true,
-          labels: allMonths,
-          series: [{ label: 'EUR', values: pts.map(p => p ? Math.round(Number(p.amountEur) || 0) : 0), tone: 'ok' }] },
-        { kind: 'table', columns: ['월', 'Qty', 'EUR'],
-          rows: allMonths.map((m, i) => {
-            const p = pts[i];
-            return [m,
-              p ? (Number(p.actualUsage) || 0).toLocaleString('en-US', { maximumFractionDigits: 2 }) : '-',
-              p ? fmtEur(p.amountEur) : '-'];
-          }) }
+          labels: svcTop.map(s => s.name),
+          series: [{ label: 'EUR', values: svcTop.map(s => Math.round(s.eur)), tone: 'ok' }] },
+        { kind: 'table', columns: ['서비스', 'EUR'],
+          rows: svc.map(s => [s.name, fmtEur(s.eur)]) }
       ]
-    };
-  });
+    });
+  }
 
   sections.push({
-    title: `사용량 — BTP (CPEA/BTPEA/PAYGO) · ${latestMonth}`,
+    title: `사용량 — BTP Credit (CPEA/BTPEA/PAYGO)${latestMonth ? ` · ${latestMonth}` : ''}`,
     group: 'consumption',
     sa: 'BTP',
-    blocks: [
-      ...(allMonths.length > 1 ? [{
-        kind: 'chart', mode: 'bar', valueFmt: 'eur', showAxis: true,
-        labels: allMonths,
-        series: [{ label: '월별 청구(EUR)', values: monthTotals, tone: 'ok' }]
-      }] : []),
-      ...(top.length ? [{ kind: 'kv', rows: top.map(r => ({
-        label: `${r.serviceName || ''} · ${r.metricName || ''}`,
-        value: `${(Number(r.actualUsage) || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })} · ${fmtEur(r.amountEur)}`,
-      })) }] : []),
-      { kind: 'text', text: `${latestMonth} 합계(청구 소비) ${fmtEur(monthTotal)}${moreTxt}` }
-    ],
-    detail: { heading: 'BTP (CPEA/BTPEA/PAYGO) — 서비스별 월별 비용', sections: detailSections }
+    blocks: rootBlocks,
+    detail: { heading: 'BTP Credit — 잔액추이 / 서비스별(최신월)', sections: detailSections }
   });
 }
 
-// royalty(Cloud Reporting) 안내 섹션. BTP 범위이고 royalty 데이터가 없을 때 표시.
-//   reporting.ondemand.com 은 사내망 전용이라, 실패의 가장 흔한 원인은 사내 VPN 미접속이다.
-//   → 조용히 사라지지 않고 "사내 VPN 연결 필요" 안내를 띄운다(reason 별 구분).
-//   ok+rows 가 있으면(VPN 연결·조회 성공) 안내 대신 appendUsageBasedSection 이 실제 데이터를 그린다.
-function appendRoyaltyDiag(sections, ub, activeSaNames) {
-  const anySelected = activeSaNames && (activeSaNames.bdc || activeSaNames.btp || activeSaNames.other);
-  if (anySelected && !activeSaNames.btp) return; // BTP 범위 아니면 대상 아님
-  if (ub && ub.ok && Array.isArray(ub.rows) && ub.rows.length) return; // 정상 데이터면 안내 불필요(실데이터가 뜸)
-  sections.push({
-    title: '사용량 — BTP (Cloud Reporting)',
-    group: 'consumption',
-    sa: 'BTP',
-    blocks: [
-      { kind: 'text', text: royaltyFailHint(ub && ub.reason) },
-    ],
-  });
-}
-
-// royalty 실패 reason → 사용자 안내 문구. reporting.ondemand.com 은 사내망 전용이라
-//   가장 흔한 원인은 VPN 미접속(쿠키 없음/차단/로그인HTML). reason 별로 살짝 구분.
-//   (csm-dashboard-ext/sidepanel.js royaltyFailHint 와 동일 — 수정 시 양쪽을 함께 바꾼다.)
-function royaltyFailHint(reason) {
+// BTP credit 조회 실패 reason → 사용자 안내 문구. credit 은 ONE360 SSO 세션을 공유하므로
+//   royalty 시절의 "사내 VPN(reporting.ondemand.com)" 안내는 부적절 → ONE360 SSO 기준으로 축소.
+//   (csm-dashboard-ext/sidepanel.js creditFailHint 와 동일 — 수정 시 양쪽을 함께 바꾼다.)
+function creditFailHint(reason) {
   const r = String(reason || '');
-  const vpn = '⚠️ BTP royalty(CPEA/BTPEA/PAYGO) 조회에 실패했습니다. 이 데이터는 사내망 전용(reporting.ondemand.com)이라 사내 VPN 연결이 필요합니다. VPN 연결 후 다시 조회해 주세요.';
-  if (r === 'NO_REPORTING_COOKIE' || r === 'AUTH_HTML_LOGIN') {
-    return vpn + ' (reporting.ondemand.com 로그인 세션이 없습니다 — VPN 연결 후 해당 사이트 로그인 필요)';
+  if (r === 'PAYLOAD_NOT_LOADED') {
+    return '⚠️ BTP credit 조회 모듈 로드에 실패했습니다. 사이드패널을 새로고침해 주세요.';
   }
-  if (r.indexOf('HTTP_') === 0 || r === 'NOT_FETCHED' || r === 'ERROR' || r === 'TIMEOUT'
-      || r.indexOf('NETWORK_') === 0 || r.indexOf('PARSE_') === 0) {
-    return vpn + ` (${r})`;
-  }
-  if (r === 'XLSX_NOT_LOADED') {
-    return '⚠️ BTP royalty 조회 모듈 로드에 실패했습니다. 사이드패널을 새로고침해 주세요.';
-  }
-  return vpn + (r ? ` (${r})` : '');
+  const base = 'ℹ️ BTP credit(CPEA/BTPEA/PAYGO) 소비 데이터를 불러오지 못했습니다. one360.for.sap SSO 세션을 확인한 뒤 다시 조회해 주세요.';
+  return base + (r ? ` (${r})` : '');
 }
 
 // 트렌드 캐시 엔트리 → 최신월 { used, sub }. (No_Utilized_Max_ / No_Entitled_Max_)
