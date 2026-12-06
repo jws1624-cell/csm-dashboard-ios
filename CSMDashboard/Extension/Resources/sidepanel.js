@@ -514,6 +514,7 @@ let _accountDetailTab = 'cases'; // 'contract' | 'cacv' | 'consumption' | 'cases
 // 구조: { rows, accountId, (guId,) crmId } / 로드 안 됐으면 null
 let _contractAll = null;
 let _contractReqSeq = 0;   // Contract 로드 요청 시퀀스(비동기 레이스 가드)
+let _oppReqSeq = 0;        // Opp 로드 요청 시퀀스(P2-3: 다른 로더와 동형 레이스 가드 — 종전 누락)
 let _oppAll = null;
 let _cacvAll = null;
 let _cacvReqSeq = 0;        // cACV 로드 요청 시퀀스(비동기 레이스 가드)
@@ -1456,15 +1457,23 @@ function buildCaseItemHtml(c, extraClass = '') {
   </div>`;
 }
 
-async function renderCaseList(cases) {
+async function renderCaseList(cases, gen) {
+  // 세대 가드(P1): 호출 시점 _searchGen 을 gen 으로 받아, await 재개 지점마다 최신인지 검증한다.
+  //   gen 미지정(기존 명시 호출)은 현재 세대로 간주(가드 off). 레이스 경로는 반드시 gen 을 넘긴다.
+  const _gen = (gen === undefined) ? _searchGen : gen;
+  const staleGen = () => _gen !== _searchGen;
   const list = document.getElementById('caseList');
   if (!cases.length) {
+    if (staleGen()) return;
     showView('empty');
     return;
   }
 
   // #2(P2): watch 상태 계산에 myEmail 필요 → 렌더 직전 lazy 확보(init 선제 loadMyUser 제거 보완).
   if (!myEmail) await loadMyUser().catch(() => {});
+  // 🚨 P1-1: loadMyUser await 동안 사용자가 다른 탭/검색으로 이동했으면 여기서 중단.
+  //   (종전엔 가드 없이 list.innerHTML + showView('cases')가 실행돼 "떠난 탭이 Cases로 되돌아오는" 버그.)
+  if (staleGen()) return;
 
   list.innerHTML = cases.map(c => buildCaseItemHtml(c)).join('');
 
@@ -1502,6 +1511,8 @@ async function renderCaseList(cases) {
     });
   }
 
+  // 🚨 P1-1: 최종 화면 전환 직전에도 세대 검증. 늦은 Cases 렌더가 현재 탭을 Cases로 덮지 않게.
+  if (staleGen()) return;
   showView('cases');
 }
 
@@ -1569,6 +1580,9 @@ function showView(mode) {
 // - 텍스트: ITSM customer_account name 검색 → 고객사 카드, short_description 검색 → 케이스 카드
 async function searchUnified(q) {
   console.log('[CSM] searchUnified 호출 q=', q);
+  // 🚨 P1-2: 통합 검색도 doSearch 와 같은 _searchGen 체계를 공유한다. 입구에서 세대 증가 →
+  //   이후 어떤 검색(unified/doSearch)이 시작돼도 이 검색의 늦은 renderUnified 가 화면을 못 덮는다.
+  const _myGen = ++_searchGen;
   showView('loading');
   setProgress(t('sessionChecking')); // 세션 확보 await 동안 빈 스켈레톤 대신 안내(이후 CSMSession 콜백이 단계별로 덮어씀)
   const stripped = q.replace(/^0+/, '');
@@ -1674,9 +1688,11 @@ async function searchUnified(q) {
       caseHits = (data?.result || []).map(normalizeCase);
     }
 
+    if (_myGen !== _searchGen) return; // P1-2: 케이스 조회 await 동안 더 새 검색 시작 → 렌더 금지
     renderUnified(accountHits, caseHits, q);
   } catch (e) {
     console.warn('[CSM] 케이스 조회 실패', e.message);
+    if (_myGen !== _searchGen) return; // P1-2: 늦은 실패 복구도 최신 검색을 덮지 않게
     // 복구: 고객사는 매칭됐는데 케이스 조회만 실패했다면 고객사 결과만이라도 렌더.
     if (accountHits.length) renderUnified(accountHits, [], q);
   }
@@ -1758,6 +1774,8 @@ async function doSearchOrCase(q) {
 async function searchCaseDirectly(q) {
   console.log('[CSM] searchCaseDirectly 호출 q=', q);
   const input = q.trim();
+  // 🚨 P1-2: 케이스 직접검색도 같은 _searchGen 체계 공유(늦은 렌더가 최신 화면 못 덮게).
+  const _myGen = ++_searchGen;
 
   // 🚨 6~7자리 숫자는 무조건 correlation_display (케이스 번호) — 최우선 처리
   if (/^\d{6,7}$/.test(input)) {
@@ -1785,6 +1803,7 @@ async function searchCaseDirectly(q) {
         console.log('[CSM] 2025 rows 길이:', rows.length);
       }
 
+      if (_myGen !== _searchGen) return; // P1-2: await 동안 새 검색 시작 → 중단
       if (!rows.length) {
         document.getElementById('emptyState').textContent = `${t('searchNoResult')}: ${input}`;
         showView('empty');
@@ -1797,7 +1816,7 @@ async function searchCaseDirectly(q) {
       _lastTargets = null;
       const titleEl = document.getElementById('hdrTitle');
       if (titleEl) titleEl.textContent = input;
-      await renderCaseList(cases);
+      await renderCaseList(cases, _myGen);
       document.getElementById('resultCount').textContent = `${cases.length}건`;
     } catch (e) {
       showError(t('caseFetchFailed'), e.message);
@@ -1837,6 +1856,7 @@ async function searchCaseDirectly(q) {
     console.log('[CSM] result 길이:', data?.result?.length);
     const rows = Array.isArray(data?.result) ? data.result : [];
     console.log('[CSM] rows 길이:', rows.length);
+    if (_myGen !== _searchGen) return; // P1-2: await 동안 새 검색 시작 → 중단
     if (!rows.length) {
       document.getElementById('emptyState').textContent = `${t('searchNoResult')}: ${input}`;
       showView('empty');
@@ -1849,7 +1869,7 @@ async function searchCaseDirectly(q) {
     // 헤더에 검색어 표시
     const titleEl = document.getElementById('hdrTitle');
     if (titleEl) titleEl.textContent = input;
-    await renderCaseList(cases);
+    await renderCaseList(cases, _myGen);
     document.getElementById('resultCount').textContent = `${cases.length}건`;
   } catch (e) {
     showError(t('caseFetchFailed'), e.message);
@@ -1902,6 +1922,9 @@ async function doSearch(crmIds, overrideAccountName) {
       }
     } catch { /* 조회 실패는 무시 */ }
   }));
+  // 🚨 P1-2: 위 ITSM await 동안 더 새 검색이 시작됐으면 이 검색의 컨텍스트/화면 변경을 전부 중단.
+  //   (종전엔 _selectedAccount/_lastTargets/_rawCases/_accountDetailTab 를 덮어써 "이전 검색이 최신 고객을 덮어씀".)
+  if (_myGen !== _searchGen) return;
 
   const uniqueTargets = [];
   const seenNames = new Set();
@@ -1957,6 +1980,9 @@ async function doSearch(crmIds, overrideAccountName) {
       )
     );
 
+    // 🚨 P1-2: 케이스 조회 await 동안 더 새 검색이 시작됐으면 결과를 반영하지 않는다(덮어쓰기 금지).
+    if (_myGen !== _searchGen) return;
+
     // 에러 분리
     const errors = results.filter(r => r._error);
     const rows = results.filter(r => !r._error).flat();
@@ -2000,7 +2026,7 @@ async function doSearch(crmIds, overrideAccountName) {
         titleEl.textContent = finalTargets.map(t => t.name || t.crmId).join(', ');
       }
     }
-    applyComponentFilter(); // comp 필터 적용 후 렌더
+    applyComponentFilter(_myGen); // comp 필터 적용 후 렌더(이 검색 세대 전달 → 늦은 렌더 차단)
     updateFavouriteBtn();   // Favourite 버튼 상태 갱신
   } catch (e) {
     setProgress('');
@@ -2009,7 +2035,9 @@ async function doSearch(crmIds, overrideAccountName) {
 }
 
 // ── 컴포넌트 필터 (클라이언트 재필터 — 서버 재조회 없음) ──────────────
-async function applyComponentFilter() {
+async function applyComponentFilter(gen) {
+  // 세대 가드(P1-2): doSearch 가 넘긴 검색 세대. 미지정(체크박스 change 등 직접 호출)은 현재 세대.
+  const _gen = (gen === undefined) ? _searchGen : gen;
   const STATE_TEXT = { '1':'New', '2':'In progress', '9':'Awaiting Info', '6':'Resolved', '3':'Closed' };
   const stateCodes = [...document.querySelectorAll('.status-chk:checked')].map(c => c.value);
   const stateLabels = stateCodes.map(c => STATE_TEXT[c]).filter(Boolean);
@@ -2033,7 +2061,9 @@ async function applyComponentFilter() {
     document.getElementById('resultCount').textContent = `${filtered.length}건`;
   }
   if (!myEmail) await loadMyUser().catch(() => {});
-  renderCaseList(filtered);
+  // 🚨 P1-2: await 뒤 세대 검증 + renderCaseList 에 세대 전달(늦은 렌더가 현재 화면 못 덮게).
+  if (_gen !== _searchGen) return;
+  renderCaseList(filtered, _gen);
 }
 
 // ── 인페이지 토스트 ─────────────────────────────────────────────────────
@@ -2041,7 +2071,7 @@ async function applyComponentFilter() {
 // MCC Escalation 안내처럼 "브라우저는 되는데 확장은 안 뜨던" 알림을 이걸로 대체한다.
 // kind: 'success' | 'error' | 'info'(기본). 2.5초 뒤 자동 소멸. 메시지는 textContent로만 넣어 XSS 차단.
 let _toastTimer = null;
-function showToast(msg, kind) {
+function showToast(msg, kind, durationMs) {
   let el = document.getElementById('csmToast');
   if (!el) {
     el = document.createElement('div');
@@ -2058,7 +2088,17 @@ function showToast(msg, kind) {
   _toastTimer = setTimeout(() => {
     el.classList.remove('show');
     setTimeout(() => { if (el && el.parentNode && !el.classList.contains('show')) el.remove(); }, 250);
-  }, 2500);
+  }, durationMs || 2500);
+}
+
+// 캐시 HIT 안내 toast — 조회가 relay 캐시를 탔음을 1초 잠깐 알린다(로그 안 까도 확인).
+//   쿨다운: 한 조회에서 여러 섹션이 HIT 해도 1초 내엔 1회만(도배 방지, 방해 최소).
+let _cacheToastAt = 0;
+function showCacheToast() {
+  const now = Date.now();
+  if (now - _cacheToastAt < 1500) return; // 직전 1.5초 내 이미 표시 → skip
+  _cacheToastAt = now;
+  showToast('⚡ 캐시된 데이터', 'info', 1000);
 }
 
 function showError(msg, detail) {
@@ -4897,7 +4937,9 @@ async function one360CacheQuery(crmId, section, opts) {
     const flags = RT.flagsForProfile(section, opts || {});
     if (!flags) return null;                       // 비적격 섹션 → 캐시 skip
     const cookieHeader = await getOne360CookieHeader(); // 쿠키 없으면 null → 토큰으로 인증 시도
-    return await RT.queryCache(crmId, flags, cookieHeader, { cacheToken: _one360CacheToken || '' });
+    const out = await RT.queryCache(crmId, flags, cookieHeader, { cacheToken: _one360CacheToken || '' });
+    if (out) { try { showCacheToast(); } catch (_) {} } // HIT → 1초 "⚡ 캐시된 데이터"(쿨다운 1회)
+    return out;
   } catch (_) {
     return null;                                   // 캐시 요청이 절대 조회를 죽이지 않게
   }
@@ -5508,21 +5550,30 @@ async function loadOpp() {
     renderOpp(_oppAll.rows);
     return;
   }
+  // 🚨 P2-3: 다른 로더(loadContract)와 동형 레이스 가드. crmId + 현재 탭 + 요청 시퀀스.
+  //   종전엔 crmId 만 봐서, 같은 고객을 떠났다 재진입하거나 다른 탭으로 이동한 뒤 늦게 끝난 Opp 응답이
+  //   최신 결과/화면을 덮어쓸 수 있었다(catch 엔 고객 검사조차 없었음).
+  const _crmId = _selectedAccount.crmId;
+  const _seq = ++_oppReqSeq;
+  const isStale = () => !_selectedAccount || _selectedAccount.crmId !== _crmId
+    || _accountDetailTab !== 'opp' || _seq !== _oppReqSeq;
   panel.innerHTML = '<div class="overview-section"><div class="overview-section-body">Opp 정보 로딩 중...</div></div>';
-  const accountId = _selectedAccount.crmId;
   try {
-    const res = await one360GetOpp(accountId); // iOS: background 메시지 대신 in-page fetch
-    if (!_selectedAccount || _selectedAccount.crmId !== accountId) return;
+    const res = await one360GetOpp(_crmId); // iOS: background 메시지 대신 in-page fetch
+    if (isStale()) return;
     if (!res.ok) throw new Error(res.error);
     const rows = res.rows || [];
     // 빈 결과 + 미검증 세션(!fresh) → 죽은 세션의 가짜 빈일 수 있어 캐시하지 않음(재클릭 시 재조회).
     if (rows.length === 0 && !res.fresh) {
+      if (isStale()) return;
       panel.innerHTML = '<div class="overview-section"><div class="overview-section-body" style="color:var(--text-muted);font-size:12px;">세션 확인 중… 잠시 후 다시 표시됩니다.</div></div>';
       return; // 캐시 미설정
     }
-    _oppAll = { crmId: accountId, rows };
+    _oppAll = { crmId: _crmId, rows };
+    if (isStale()) return;
     renderOpp(rows);
   } catch (e) {
+    if (isStale()) return; // P2-3: catch 도 가드 — 떠난 탭/고객에 오류 메시지 안 그림
     if (panel) panel.innerHTML = `<div class="overview-section"><div class="overview-section-body">Opp 로드 실패: ${e.message}</div></div>`;
   }
 }
@@ -6421,24 +6472,39 @@ async function loadConsumption() {
       if (isStale()) return;
       renderConsumption(); // subscription/trend 먼저 표시(credit 은 비동기로 뒤이어 갱신)
 
-      one360GetCredit(_crmId).then(rr => {
-        if (!_consumptionAll || _consumptionAll.crmId !== _crmId) return; // 그새 다른 고객으로 교체됨
-        _consumptionAll.usageBased = rr || { ok: false, reason: 'NOT_FETCHED' };
-        if (!isStale()) renderConsumption();
-      }).catch(() => {
-        if (!_consumptionAll || _consumptionAll.crmId !== _crmId) return;
-        _consumptionAll.usageBased = { ok: false, reason: 'ERROR' };
-        if (!isStale()) renderConsumption();
-      });
+      fetchCreditAndRefresh(_crmId); // 🚨 P2-4: credit 비동기 조회 → 탭 가드(seq 무관)로 갱신, 드릴다운 보존
       return;
     }
     if (isStale()) return;
     renderConsumption();
+    // 🚨 P2-4(A): 재진입 — 캐시된 _consumptionAll 을 그렸는데 credit 이 아직 미확보면 여기서 다시 건다.
+    //   (종전엔 재진입 경로가 credit 요청을 새로 연결하지 않아 화면이 NOT_FETCHED 로 멈췄다.)
+    if (_consumptionAll && _consumptionAll.crmId === _crmId
+        && (!_consumptionAll.usageBased || _consumptionAll.usageBased.ok !== true)) {
+      fetchCreditAndRefresh(_crmId);
+    }
   } catch (err) {
     if (isStale()) return;
     console.error('[CSM] Consumption 로드 실패:', err);
     body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">오류: ${err.message}</div>`;
   }
+}
+
+// 🚨 P2-4: BTP Credit 비동기 조회 → 결과를 _consumptionAll 에 반영하고 화면 갱신.
+//   (A) 렌더 판단은 요청 seq(isStale) 가 아니라 "지금 이 crmId 의 consumption 탭을 보고 있나" — 재진입해도 반영.
+//   (B) 드릴다운 보존: 루트 패널(_viewStack.length===1)일 때만 renderConsumption(루트 재생성). 드릴다운 중이면
+//       데이터만 갱신하고 화면은 안 건드린다(사용자가 루트로 돌아오면 최신 credit 이 보인다).
+function fetchCreditAndRefresh(crmId) {
+  const apply = (ub) => {
+    if (!_consumptionAll || _consumptionAll.crmId !== crmId) return; // 다른 고객으로 교체됨
+    _consumptionAll.usageBased = ub || { ok: false, reason: 'NOT_FETCHED' };
+    // 현재 consumption 탭을 보고 있고 루트 화면일 때만 재렌더(드릴다운/다른탭이면 데이터만 갱신).
+    if (_accountDetailTab === 'consumption' && _selectedAccount
+        && _selectedAccount.crmId === crmId && _viewStack.length <= 1) {
+      renderConsumption();
+    }
+  };
+  one360GetCredit(crmId).then(apply).catch(() => apply({ ok: false, reason: 'ERROR' }));
 }
 
 // SA 필터 → 클라이언트 필터 → SA별 그룹핑 → 루트 패널 build.
