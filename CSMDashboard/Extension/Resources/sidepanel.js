@@ -22,12 +22,63 @@ const COMPONENTS = {
 };
 
 const DEFAULT_OWNERS = [
-  { key: 'musig',    name: 'Musig Kim',     ids: ['1132804','50252316','1160926','7159632','1111210','1204702'] },
+  { key: 'musig',    name: 'Musig Kim',     ids: ['1132804','50252316','1160926','7159632','1111210','1204702','1140223'] },
   { key: 'lena',     name: 'Lena Kim',      ids: ['163611','1246058','12893127','1165964','1099120'] },
   { key: 'woosuk',   name: 'WooSuk Jung',   ids: ['163611','1219179','1099120','50031003','1234020','1204702','50503273','1225691'] },
   { key: 'minju',    name: 'Minju Kim',     ids: ['50252316','1233326','1132266','207184','1118974'] },
-  { key: 'jeongkyu', name: 'Jeongkyu Choi', ids: ['1132804','164813','1165964','17753797'] }
+  { key: 'jeongkyu', name: 'Jeongkyu Choi', ids: ['1132804','164813','1165964','1128327'] }
 ];
+// 🔢 DEFAULT_OWNERS 버전 — 담당자/고객 재배정으로 위 목록을 바꿀 때마다 +1 할 것.
+//   storage 에 저장된 ownersVersion 이 이 값보다 낮으면 mergeOwners 로 병합 마이그레이션 수행
+//   (시스템 추가/제거는 코드 기준 반영, 사용자가 UI로 추가한 고객은 유지). 🚨 목록 수정 시 bump 필수.
+//   v2(2026-12-07): Musig +KEB Hana(1140223), Jeongkyu 17753797(오기)→1128327(SK Telecom).
+//   🚨 ext(csm-dashboard-ext)의 DEFAULT_OWNERS/OWNERS_VERSION 과 일치시킬 것(크롬/사파리 동형).
+const OWNERS_VERSION = 2;
+
+// 담당자 목록 버전 병합(순수). SSOT=코드(DEFAULT_OWNERS)지만 사용자 UI 커스텀은 보존.
+//   defaults        : 최신 코드 DEFAULT_OWNERS
+//   stored          : storage 에 저장된 owners (= 이전 시스템분 + 사용자 추가분). null/[] 이면 defaults.
+//   storedSystemIds : 이전 버전 저장 시 함께 저장한 "그 시점 시스템 ids 스냅샷" {key: [ids]}.
+//                     null 이면(구버전) 근사: "stored ids 중 현재 defaults 에 없는 것 = 사용자 추가분".
+//   반환 { owners, systemIds } — owners=병합결과, systemIds=이번 defaults 스냅샷(다음 역산용, 재저장).
+//   🚨 알려진 한계(의도적 수용): storedSystemIds=null(구버전 최초 마이그레이션)이면 "이전 시스템 ids"를
+//      몰라 현재 defaults 로 근사 → "이전엔 시스템이었다 지금 제거된 고객"을 역산 못 해 유지됨(안전측).
+//      v2→v3부터는 스냅샷 저장돼 정확. (ext 와 동일 로직.)
+function mergeOwners(defaults, stored, storedSystemIds) {
+  const systemIds = {};
+  defaults.forEach(o => { systemIds[o.key] = [...o.ids]; });
+  if (!Array.isArray(stored) || stored.length === 0) {
+    return { owners: defaults.map(o => ({ ...o, ids: [...o.ids] })), systemIds };
+  }
+  const storedByKey = {};
+  stored.forEach(o => {
+    if (!o || o.key == null) return;
+    // 같은 key owner 가 여러 개면 ids 합산(나중 항목 덮어쓰면 사용자 추가분 유실 방지).
+    if (storedByKey[o.key]) {
+      const merged = [...(storedByKey[o.key].ids || []), ...(Array.isArray(o.ids) ? o.ids : [])];
+      storedByKey[o.key] = { ...storedByKey[o.key], ids: merged };
+    } else {
+      storedByKey[o.key] = { ...o, ids: Array.isArray(o.ids) ? [...o.ids] : [] };
+    }
+  });
+  const merged = defaults.map(d => {
+    const sIds = d.ids;
+    const st = storedByKey[d.key];
+    let userAdded = [];
+    if (st && Array.isArray(st.ids)) {
+      const prevSystem = (storedSystemIds && Array.isArray(storedSystemIds[d.key])) ? storedSystemIds[d.key] : d.ids;
+      const prevSet = new Set(prevSystem);
+      userAdded = st.ids.filter(id => !prevSet.has(id));
+    }
+    const out = [];
+    const seen = new Set();
+    for (const id of [...sIds, ...userAdded]) { if (!seen.has(id)) { seen.add(id); out.push(id); } }
+    return { ...d, ids: out };
+  });
+  const defKeys = new Set(defaults.map(d => d.key));
+  stored.forEach(o => { if (o && o.key != null && !defKeys.has(o.key)) merged.push({ ...o, ids: [...(o.ids || [])] }); });
+  return { owners: merged, systemIds };
+}
 
 // ── 런타임 설정 (browserAPI.storage에서 로드, 없으면 기본값) ──────────────
 let _owners = DEFAULT_OWNERS;
@@ -2091,14 +2142,33 @@ function showToast(msg, kind, durationMs) {
   }, durationMs || 2500);
 }
 
-// 캐시 HIT 안내 toast — 조회가 relay 캐시를 탔음을 1초 잠깐 알린다(로그 안 까도 확인).
-//   쿨다운: 한 조회에서 여러 섹션이 HIT 해도 1초 내엔 1회만(도배 방지, 방해 최소).
-let _cacheToastAt = 0;
-function showCacheToast() {
-  const now = Date.now();
-  if (now - _cacheToastAt < 1500) return; // 직전 1.5초 내 이미 표시 → skip
-  _cacheToastAt = now;
+// 캐시 HIT 안내 toast — 🔧 2026-12-07: 전역 1.5초 쿨다운 → 고객사(crmId)별 1회(ext 동형).
+//   한 고객사 보는 동안 '캐시된 데이터' toast 는 어느 탭이든 첫 HIT 때 딱 1번. 다른 탭 재조회엔 안 뜸.
+//   고객사 바뀌면 새 고객사에서 다시 1번.
+const _cacheToastShown = new Set(); // toast 를 띄운 crmId 집합
+// 순수 판정: crmId 첫 등장이면 true + 기록. 같은 crmId 재호출(어느 섹션이든) false. crmId 없으면 false.
+function shouldShowCacheToast(crmId, section, state) {
+  if (!crmId) return false;
+  const key = String(crmId);
+  if (state.shown.has(key)) return false;
+  state.shown.add(key);
+  return true;
+}
+function showCacheToast(section, crmId) {
+  // crmId 명시 전달 시 그 값으로 dedup(레이스 방지). 없으면 현재 선택 계정으로 폴백(기존 호출 호환).
+  const cid = crmId != null ? crmId : (_selectedAccount && _selectedAccount.crmId);
+  if (!shouldShowCacheToast(cid, section, { shown: _cacheToastShown })) return;
   showToast('⚡ 캐시된 데이터', 'info', 1000);
+}
+// ⚠️ 캐시 인증 실패 안내(Fix4) — relay 관문이 세션/토큰 인증을 거부(proxy_error)해 캐시를 못 쓰고
+//   라이브로 조회 중임을 명시. 이게 뜨는데 데이터는 나오면 = relay probe 엔드포인트 점검 신호.
+//   정상 MISS(캐시에 데이터 없음)에는 안 뜸 — 오직 인증 실패일 때만. 쿨다운 2초.
+let _authFailToastAt = 0;
+function toastIfCacheAuthFail() {
+  const now = Date.now();
+  if (now - _authFailToastAt < 2000) return;
+  _authFailToastAt = now;
+  showToast('⚠️ 캐시 인증 실패 — 라이브 조회 중 (probe 점검 필요)', 'error', 2600);
 }
 
 function showError(msg, detail) {
@@ -3349,12 +3419,34 @@ async function handleAccountInput(e) {
 async function init() {
   // ── 팀 설정 로드 (owners, aiBase, one360CacheToken) ────────────────
   await new Promise(resolve => {
-    browserAPI.storage.local.get(['owners', 'aiBase', 'one360CacheToken'], ({ owners, aiBase, one360CacheToken }) => {
-      console.log('[CSM] storage.get owners:', owners ? `${owners.length}명` : 'null');
-      if (Array.isArray(owners) && owners.length > 0) _owners = owners;
+    browserAPI.storage.local.get(['owners', 'aiBase', 'one360CacheToken', 'ownersVersion', 'ownersSystemIds'], (st) => {
+      const { owners, aiBase, one360CacheToken, ownersVersion, ownersSystemIds } = st || {};
+      const hasStored = Array.isArray(owners); // [](의도적 비움)와 undefined(최초) 구분 — length 로 "없음" 판정 금지.
+      console.log('[CSM] storage.get owners:', hasStored ? `${owners.length}명` : 'none', 'ver:', ownersVersion ?? 'none');
       if (aiBase) _aiBase = aiBase;
       if (typeof one360CacheToken === 'string') _one360CacheToken = one360CacheToken; // 🚨 값 로그 금지
-      resolve();
+      // storage 재저장 헬퍼: 콜백 에러체크(saveOwners 와 대칭).
+      const persist = (obj) => new Promise(res => browserAPI.storage.local.set(obj, () => {
+        if (browserAPI.runtime.lastError) console.error('[CSM] owners persist 실패:', browserAPI.runtime.lastError.message);
+        res();
+      }));
+      const snapOf = () => { const s = {}; DEFAULT_OWNERS.forEach(o => { s[o.key] = [...o.ids]; }); return s; };
+
+      let writeP = Promise.resolve();
+      if (!hasStored) {
+        // 진짜 최초(키 없음) → 코드 기본값 + 버전/스냅샷 기록.
+        _owners = DEFAULT_OWNERS.map(o => ({ ...o, ids: [...o.ids] }));
+        writeP = persist({ owners: _owners, ownersVersion: OWNERS_VERSION, ownersSystemIds: snapOf() });
+      } else if ((ownersVersion || 0) >= OWNERS_VERSION) {
+        _owners = owners; // 최신 버전 → storage 그대로(빈 배열도 존중).
+      } else {
+        // 구버전 → 병합 마이그레이션(시스템 추가/제거 반영 + 사용자 추가분 유지). 재저장 + 버전 갱신.
+        const { owners: merged, systemIds } = mergeOwners(DEFAULT_OWNERS, owners, ownersSystemIds || null);
+        _owners = merged;
+        writeP = persist({ owners: merged, ownersVersion: OWNERS_VERSION, ownersSystemIds: systemIds });
+        console.log('[CSM] owners 병합 마이그레이션 v' + (ownersVersion || 0) + '→v' + OWNERS_VERSION + ', count:', merged.length);
+      }
+      writeP.then(resolve);
     });
   });
   renderOwnerTabs();
@@ -4179,7 +4271,9 @@ function openOwnerEditor(idx) {
 }
 
 function saveOwners() {
-  browserAPI.storage.local.set({ owners: _owners }, () => {
+  // owners 와 함께 ownersVersion + ownersSystemIds(현재 DEFAULT 스냅샷)도 저장(재마이그레이션 방지 + 다음 역산 정확).
+  const sys = {}; DEFAULT_OWNERS.forEach(o => { sys[o.key] = [...o.ids]; });
+  browserAPI.storage.local.set({ owners: _owners, ownersVersion: OWNERS_VERSION, ownersSystemIds: sys }, () => {
     if (browserAPI.runtime.lastError) {
       console.error('[CSM] saveOwners 실패:', browserAPI.runtime.lastError.message);
     } else {
@@ -4937,8 +5031,15 @@ async function one360CacheQuery(crmId, section, opts) {
     const flags = RT.flagsForProfile(section, opts || {});
     if (!flags) return null;                       // 비적격 섹션 → 캐시 skip
     const cookieHeader = await getOne360CookieHeader(); // 쿠키 없으면 null → 토큰으로 인증 시도
-    const out = await RT.queryCache(crmId, flags, cookieHeader, { cacheToken: _one360CacheToken || '' });
-    if (out) { try { showCacheToast(); } catch (_) {} } // HIT → 1초 "⚡ 캐시된 데이터"(쿨다운 1회)
+    let authFail = false;
+    const out = await RT.queryCache(crmId, flags, cookieHeader, {
+      cacheToken: _one360CacheToken || '',
+      onAuthFail: () => { authFail = true; }, // relay 관문 인증 거부(proxy_error) → ⚠️ toast 신호(Fix4)
+    });
+    // 🚨 toast 귀속은 "이 조회의 crmId"로 고정(await 중 _selectedAccount 가 바뀌어 다른 계정에 잘못
+    //   귀속되는 레이스 방지, Codex minor). showCacheToast 는 넘겨준 crmId 로만 dedup 판정.
+    if (out) { try { showCacheToast(section, crmId); } catch (_) {} }  // HIT → 고객사별 1회 "⚡ 캐시된 데이터"
+    else if (authFail) { try { toastIfCacheAuthFail(); } catch (_) {} } // 인증실패로 캐시 못 씀 → ⚠️ (probe 점검)
     return out;
   } catch (_) {
     return null;                                   // 캐시 요청이 절대 조회를 죽이지 않게

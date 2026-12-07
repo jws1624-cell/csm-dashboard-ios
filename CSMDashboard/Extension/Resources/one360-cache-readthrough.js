@@ -77,7 +77,15 @@
       });
       if (!resp || !resp.ok) return null;          // 비200 → MISS 취급
       var body = await resp.json();
-      if (!body || body.cached !== true || !body.output) return null; // MISS/에러 신호
+      if (!body || body.cached !== true || !body.output) {
+        // 🔔 proxy_error(=relay 401 → 대시보드프록시가 200 cached:false reason:proxy_error 로 치환) =
+        //   "세션/토큰 인증이 relay 관문에서 거부됨" → 캐시 못 쓴 원인이 "데이터 없음"이 아니라 "인증 실패".
+        //   deps.onAuthFail() 로 알려 호출측(sidepanel)이 ⚠️ toast. 정상 miss 는 조용히(onAuthFail 미호출).
+        if (body && body.reason === 'proxy_error' && typeof deps.onAuthFail === 'function') {
+          try { deps.onAuthFail(); } catch (_) {}
+        }
+        return null; // MISS/에러 신호
+      }
       try { return JSON.parse(body.output); } catch (_) { return null; } // output 파싱 실패 → null
     } catch (_) {
       return null; // 타임아웃/네트워크/abort 전부 조용히 null

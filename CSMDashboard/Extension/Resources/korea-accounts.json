@@ -1,8 +1,8 @@
 {
   "_meta": {
     "description": "한국 고객사 CRM ID 목록 (ONE360 기준). 신규 고객 추가 시 직접 편집.",
-    "totalCount": 357,
-    "updatedAt": "2026-09-05",
+    "totalCount": 358,
+    "updatedAt": "2026-12-07",
     "source": "고객사.xlsx (Downloads)"
   },
   "accounts": [
@@ -245,6 +245,10 @@
     {
       "crmId": "0001225682",
       "name": "Otoki Corp."
+    },
+    {
+      "crmId": "0001225691",
+      "name": "KOREA ZINC COMPANY LTD."
     },
     {
       "crmId": "0001225693",
