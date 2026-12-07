@@ -579,8 +579,6 @@ let _downtimeFilter = null; // 요약 칩 클릭 필터 key (unplanned/planned/.
 let _ai360All = null;
 let _ai360ReqSeq = 0;       // AI360 로드 요청 시퀀스(비동기 레이스 가드)
 // CRM→accountId 매핑 캐시 {crmId, account}. Contract/cACV/Consumption 세 탭이 공유해
-// 고객사당 one360GetAccount 조회를 1회로 줄인다. 고객사(crmId) 바뀔 때만 무효화(데이터 캐시와 수명 동일).
-let _accountIdCache = null;
 let _rawCases = [];         // 컴포넌트 필터 적용 전 원본 케이스 — comp 필터 변경 시 클라 재필터용
 let _lastQuery = null;      // 마지막 검색 쿼리 — 재시도용
 let _lastAiInsight = null;  // 마지막 AI 구조화 결과(전체 복사용)
@@ -5074,17 +5072,9 @@ async function one360ConsumptionCacheGet(crmId) {
 }
 
 // ── ONE360 조회 래퍼 (background 핸들러 로직을 popup으로 이식. 반환 형태 {ok,...} 유지) ──
-async function one360GetAccount(crmId) {
-  if (_accountIdCache && _accountIdCache.crmId === crmId) return { ok: true, account: _accountIdCache.account };
-  const paddedId = String(crmId).replace(/^0+/, '').padStart(10, '0');
-  const rows = await one360ProfileRows('account', { accountId: paddedId });
-  if (!rows.length) throw new Error(`CRM ${crmId} not found (padded: ${paddedId})`);
-  const v = rows[0].values;
-  const account = { accountId: v.CRMAccountID, customerName: v.CRMAccountName_title, guAccountId: v.SAPViewTopParent };
-  _accountIdCache = { crmId, account };
-  return { ok: true, account };
-}
-
+// (one360GetAccount 제거 2026-12-07: contract/cacv/consumption 로더가 account 선행조회를 버리고
+//   CRM ID 를 accountId 로 직접 쓰면서 호출처가 0이 됨. account datablock 프로필 정의는 session
+//   probe 가 계속 사용하므로 유지. _accountIdCache 도 함께 제거.)
 async function one360GetContract(accountId) {
   // read-through: 캐시 HIT이면 어댑터로 raw shape 변환해 즉답(ensureSession/one360Fetch skip). MISS/에러면 폴백.
   const summary = await one360CacheQuery(accountId, 'contract', {});
@@ -6200,7 +6190,6 @@ function _detailLoaderFor(tab) {
 function resetDetailContext() {
   _contractAll = _oppAll = _cacvAll = _consumptionAll = _ai360All = null;
   _downtimeAll = null; _downtimeFilter = null;
-  _accountIdCache = null;
   _detailInflight.clear();
 }
 
@@ -6235,11 +6224,11 @@ async function loadContract() {
     if (!_contractAll || _contractAll.crmId !== _selectedAccount.crmId) {
       body.textContent = '계약 정보 로딩 중...';
       // 항상 BDC+BTP 전체를 받아 캐시. SA 필터는 렌더 단계에서 클라이언트 적용.
-      const accResp = await one360GetAccount(_crmId);
-      if (isStale()) return;
-      if (!accResp.ok) throw new Error(accResp.error);
-      // 선택 고객(CRM) 기준으로만 조회. GU로 하면 계열사 전체가 섞임.
-      const accountId = accResp.account.accountId;
+      // 🔧 2026-12-07: one360GetAccount 선행 live 조회 제거(ext와 동형). CRMAccountID=_crmId 이므로
+      //   account 해석은 순수 오버헤드였고, 캐시 HIT 에도 그 앞 live 왕복(ensureSession+datablock) 때문에
+      //   수 초 지연됐다. 선택 고객 CRM 을 accountId 로 직접 사용(GU 아님 — 계열사 안 섞임).
+      const accountId = _crmId;
+      if (isStale()) return; // getter 직전 가드(ext 동형) — 탭 전환 시 불필요한 live fetch 방지
       const resp = await one360GetContract(accountId);
       if (isStale()) return;
       if (!resp.ok) throw new Error(resp.error);
@@ -6257,7 +6246,7 @@ async function loadContract() {
   } catch (err) {
     if (isStale()) return;
     console.error('[CSM] Contract 로드 실패:', err);
-    body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">오류: ${err.message}</div>`;
+    body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">오류: ${escHtml(err.message)}</div>`;
   }
 }
 
@@ -6354,10 +6343,9 @@ async function loadCACV() {
     if (!_cacvAll || _cacvAll.crmId !== _selectedAccount.crmId) {
       body.textContent = 'cACV 정보 로딩 중...';
       const year = new Date().getFullYear();
-      const accResp = await one360GetAccount(_crmId);
-      if (isStale()) return;
-      if (!accResp.ok) throw new Error(accResp.error);
-      const accountId = accResp.account.accountId;  // Account ID (NOT GU ID!)
+      // 🔧 2026-12-07: account 선행 live 제거(ext 동형). CRM 을 accountId 로 직접(GU 아님).
+      const accountId = _crmId;
+      if (isStale()) return; // getter 직전 가드(ext 동형)
       // 항상 BDC+BTP 전체를 받아 캐시.
       const resp = await one360GetCACV(accountId, ['BDC', 'BTP'], year);
       if (isStale()) return;
@@ -6376,7 +6364,7 @@ async function loadCACV() {
   } catch (err) {
     if (isStale()) return;
     console.error('[CSM] cACV 로드 실패:', err);
-    body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">오류: ${err.message}</div>`;
+    body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">오류: ${escHtml(err.message)}</div>`;
   }
 }
 
@@ -6529,11 +6517,11 @@ async function loadConsumption() {
       // usageBased===undefined: royalty 도입 전 구(舊) 캐시는 그 키가 없다. crmId만 같으면
       //   royalty 없이 재사용돼 영영 안 뜨므로 1회 재조회(ok:false여도 키는 세팅 → 무한 재조회 방지).
       body.textContent = '사용량 정보 로딩 중...';
-      const accResp = await one360GetAccount(_crmId);
-      if (isStale()) return;
-      if (!accResp.ok) throw new Error(accResp.error);
-      const accountId = accResp.account.accountId;
-      const guId = accResp.account.guAccountId;
+      // 🔧 2026-12-07: account 선행 live 제거(ext 동형). CRM 을 accountId 로 직접.
+      //   guId(GU_Account)는 licenseSnapshot payload 에 필터가 없어 inert(ext 실측) → null 전달.
+      const accountId = _crmId;
+      const guId = null;
+      if (isStale()) return; // getter 직전 가드(ext 동형)
       // 1단계: 메트릭 목록(항상 BDC+BTP 전체).
       const resp = await one360GetConsumption(accountId, guId);
       if (isStale()) return;
@@ -6587,7 +6575,7 @@ async function loadConsumption() {
   } catch (err) {
     if (isStale()) return;
     console.error('[CSM] Consumption 로드 실패:', err);
-    body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">오류: ${err.message}</div>`;
+    body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">오류: ${escHtml(err.message)}</div>`;
   }
 }
 
