@@ -183,5 +183,8 @@ console.log('[3] Codex 재검증 후속');
   }
 }
 
+console.log('[4] 상태 필터가 ONE360 탭을 Cases 로 빼앗지 않음(Codex)');
+t('applyComponentFilter 가 고객사 ONE360 탭에선 렌더 생략', /if \(_selectedAccount && _accountDetailTab !== 'cases'\) return;\s*renderCaseList\(/.test(body('applyComponentFilter')));
+
 console.log(`\n결과: ${pass} pass, ${fail} fail`);
 process.exit(fail ? 1 : 0);

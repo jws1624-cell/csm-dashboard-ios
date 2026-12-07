@@ -560,6 +560,8 @@ let _lastTargets = null;    // 마지막 조회 타겟([{crmId,name}]) — statu
 // ── ONE360 고객사 상세 상태 (Chrome 원본에서 포팅) ──
 let _selectedAccount = null;   // 선택된 단일 고객사 {crmId, name}. 복수 조회 시 null → 상세 탭 숨김
 let _accountDetailTab = 'cases'; // 'contract' | 'cacv' | 'consumption' | 'cases'
+let _lastDetailTab = 'cases';    // 🔧 2026-12-08(크롬 이식): 사용자가 직접 고른 상세 탭 — 고객사 전환 시 복원. 목록/뒤로가기는 건드리지 않음
+let _detailTabClickSeq = 0;      // 상세 탭 클릭 횟수 — doSearch 완료 시 "조회 중 사용자가 탭을 눌러 이미 로드 시작" 판정
 // ONE360 raw 캐시 — 고객 선택 시 BDC+BTP 전체를 1회만 받아두고,
 // SA 필터(BDC/BTP/Other) 변경은 서버 재조회 없이 클라이언트 필터링으로 처리.
 // 구조: { rows, accountId, (guId,) crmId } / 로드 안 됐으면 null
@@ -1510,7 +1512,9 @@ async function renderCaseList(cases, gen) {
   // 세대 가드(P1): 호출 시점 _searchGen 을 gen 으로 받아, await 재개 지점마다 최신인지 검증한다.
   //   gen 미지정(기존 명시 호출)은 현재 세대로 간주(가드 off). 레이스 경로는 반드시 gen 을 넘긴다.
   const _gen = (gen === undefined) ? _searchGen : gen;
-  const staleGen = () => _gen !== _searchGen;
+  // 🔧 2026-12-08(Codex): 세대만으론 부족 — 탭 클릭은 _searchGen 을 올리지 않는다. 고객사 ONE360 탭을 보는 중이면
+  //   Cases 렌더(showView('cases'))가 그 탭을 빼앗으므로 커밋 전마다 현재 탭도 확인한다.
+  const staleGen = () => _gen !== _searchGen || (!!_selectedAccount && _accountDetailTab !== 'cases');
   const list = document.getElementById('caseList');
   if (!cases.length) {
     if (staleGen()) return;
@@ -2047,7 +2051,11 @@ async function doSearch(crmIds, overrideAccountName) {
   _rawCases = [];
   currentCases = [];
   _lastTargets = null;
-  _accountDetailTab = 'cases';
+  // 🔧 2026-12-08(크롬 동형): 단일 고객사면 사용자가 마지막으로 직접 고른 탭(_lastDetailTab)을 복원.
+  //   과거 iOS 는 고객사를 바꾸면 항상 Cases 로 돌아갔다. 다중 고객사 조회는 탭 개념 없이 cases.
+  _accountDetailTab = crmIds.length === 1 ? _lastDetailTab : 'cases';
+  const _targetTab = _accountDetailTab; // 조회 시작 탭 — 완료 시 사용자가 그 사이 탭을 바꿨는지 판정
+  const _tabClickSeqAtStart = _detailTabClickSeq; // 조회 중 탭 클릭(같은 탭 재클릭 포함) 여부
   resetMainScroll();
   showView('loading');
   setProgress(t('sessionChecking')); // 세션 확보+customer_account 선조회 구간을 메움(1654의 itsmFetching 전까지 공백이던 자리)
@@ -2127,7 +2135,7 @@ async function doSearch(crmIds, overrideAccountName) {
     const prevCrm = _prevCrmAtStart; // 시작 시 캡처값(위에서 _selectedAccount 를 이미 새 고객으로 바꿨으므로)
     _selectedAccount = { crmId: finalTargets[0].crmId, name: finalTargets[0].name };
     if (prevCrm !== _selectedAccount.crmId) {
-      resetDetailContext();
+      // (컨텍스트 무효화는 시작부에서 이미 1회 수행 — 여기서 또 지우면 조회 중 시작된 탭 로더의 중복방지 기록이 날아간다. Codex)
       // 축1 워밍업: 고객사 선택 시 ONE360 세션을 백그라운드로 미리 데운다(await 없이, 실패 무시).
       // 다음 Contract 탭 클릭 시 프로브 없이 즉시 조회. ITSM은 아래 itsmFetch가 lazy 확립.
       // _acquireChain 직렬화로 ITSM 뒤에 줄 서므로 활성탭 핑퐁 없음. 축2 캐시가 valid면 네트워크 0.
@@ -2136,8 +2144,9 @@ async function doSearch(crmIds, overrideAccountName) {
   } else {
     _selectedAccount = null;
     resetDetailContext();
+    _accountDetailTab = 'cases';
   }
-  _accountDetailTab = 'cases';
+  // (단일 고객사는 시작 시 복원한 탭 또는 조회 중 사용자가 고른 탭을 유지 — 여기서 cases 로 덮지 않는다.)
 
   setProgress(`${t('itsmFetching')} (${finalTargets.map(t => t.name).join(', ')})`);
   try {
@@ -2201,7 +2210,17 @@ async function doSearch(crmIds, overrideAccountName) {
         titleEl.textContent = finalTargets.map(t => t.name || t.crmId).join(', ');
       }
     }
-    applyComponentFilter(_myGen); // comp 필터 적용 후 렌더(이 검색 세대 전달 → 늦은 렌더 차단)
+    // 🔧 2026-12-08(크롬 동형): 목표 탭이 ONE360 탭이면 케이스 목록을 그리지 않는다(renderCaseList→
+    //   showView('cases') 가 Cases 탭으로 강제 전환). _rawCases 는 위에서 채웠으므로 Cases 로 오면 그대로 렌더.
+    if (finalTargets.length === 1 && _accountDetailTab !== 'cases') {
+      _currentView = 'cases';        // loading 탈출 → 탭 패널 표시 가능(스켈레톤 규칙도 해제)
+      applyDetailTabVisibility();
+      // 복원 탭 그대로면 새 고객 데이터 로드. 조회 중 사용자가 탭을 바꿨으면 클릭 핸들러가 이미 로드를 시작함.
+      // 같은 탭을 다시 눌러도 클릭 핸들러가 이미 로드했으므로 클릭이 없었을 때만 로드(Codex: consumption 이중 로드).
+      if (_accountDetailTab === _targetTab && _detailTabClickSeq === _tabClickSeqAtStart) loadDetailTab(_accountDetailTab);
+    } else {
+      applyComponentFilter(_myGen); // comp 필터 적용 후 렌더(이 검색 세대 전달 → 늦은 렌더 차단)
+    }
     updateFavouriteBtn();   // Favourite 버튼 상태 갱신
   } catch (e) {
     setProgress('');
@@ -2238,6 +2257,9 @@ async function applyComponentFilter(gen) {
   if (!myEmail) await loadMyUser().catch(() => {});
   // 🚨 P1-2: await 뒤 세대 검증 + renderCaseList 에 세대 전달(늦은 렌더가 현재 화면 못 덮게).
   if (_gen !== _searchGen) return;
+  // 🔧 2026-12-08(Codex): 고객사 ONE360 탭을 보는 중이면 필터 결과(currentCases)만 갱신하고 Cases 로 전환하지 않는다.
+  //   과거 상태 필터 체크박스를 바꾸면 renderCaseList→showView('cases') 가 보던 Contract 등을 Cases 로 빼앗았다.
+  if (_selectedAccount && _accountDetailTab !== 'cases') return;
   renderCaseList(filtered, _gen);
 }
 
@@ -3868,6 +3890,8 @@ async function init() {
     tab.addEventListener('click', () => {
       if (!_selectedAccount) return;
       _accountDetailTab = tab.dataset.tab;
+      _lastDetailTab = _accountDetailTab; // 🔧 2026-12-08(크롬 동형): 직접 고른 탭 → 고객사 전환 시 복원 대상
+      _detailTabClickSeq++;
       applyDetailTabVisibility();
       resetMainScroll(); // 🔧 2026-12-08: 탭 전환 시 이전 탭 스크롤 위치 잔존 방지
       if (_accountDetailTab === 'contract') loadDetailTab('contract');
@@ -3882,7 +3906,10 @@ async function init() {
         //   빈 화면 고정. → case 있으면 렌더만(완료), 비었으면 doSearch 재실행(ITSM 재시도).
         //   🚨 조회 대상은 _selectedAccount 우선 — _lastTargets 는 doSearch 안쪽 ITSM await 뒤에야
         //   세팅돼 중단 시 null 일 수 있다. 이 핸들러는 진입부에서 _selectedAccount 를 보장(위 return).
-        if (currentCases.length) renderCaseList(currentCases);
+        // 🔧 2026-12-08(Codex, 크롬 동형): 복원한 ONE360 탭으로 조회가 끝나면 _rawCases 만 채워지고 currentCases 는 비어 있다.
+        //   받아 둔 원본이 있으면 재조회 없이 필터 적용 렌더(과거엔 버리고 ITSM 재조회 → 실패 시 목록 소실).
+        if (_rawCases.length) applyComponentFilter();
+        else if (currentCases.length) renderCaseList(currentCases);
         else if (_selectedAccount?.crmId) {
           doSearch([_selectedAccount.crmId], _selectedAccount.name || undefined);
         } else if (_lastTargets?.length) {
