@@ -8,7 +8,10 @@ const compat = require('../one360-datablock-compat');
 test('Safari public trend getter preserves historical max units and months', async () => {
   const source = fs.readFileSync(__dirname + '/../sidepanel.js', 'utf8');
   const start = source.indexOf('async function one360GetConsumptionTrend(');
-  const end = source.indexOf('// ONE360 Cloud Reporting royalty', start);
+  // royalty → BTP credit 전환(1c32f6d)으로 옛 주석 표시가 사라져 end=-1(파일 끝까지 실행 → browserAPI 미정의).
+  //   트렌드 getter 바로 뒤 함수로 끝 표시 변경. 못 찾으면 즉시 실패시켜 같은 일이 조용히 재발하지 않게.
+  const end = source.indexOf('async function one360GetCredit(', start);
+  assert.ok(start > 0 && end > start, 'one360GetConsumptionTrend 구간 추출');
   const sandbox = {
     // 캐시 read-through 는 이 테스트 범위 밖(live 트렌드 포맷 검증) → null 스텁으로 live 경로를 탄다.
     one360ConsumptionCacheGet: async () => null,

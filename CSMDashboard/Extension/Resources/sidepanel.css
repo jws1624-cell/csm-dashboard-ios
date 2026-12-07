@@ -122,6 +122,9 @@ body {
   background: var(--bg);
   overflow-x: hidden;
   height: 100vh;
+  /* 🔧 2026-12-08: iOS Safari 의 100vh 는 주소창·툴바 뒤까지 포함해 실제 보이는 높이보다 커서
+     스크롤 끝 위치가 어긋난다. 지원 기기는 100dvh(실제 보이는 높이) 사용, 미지원은 위 100vh 유지. */
+  height: 100dvh;
   display: flex;
   flex-direction: column;
 }
@@ -323,6 +326,9 @@ select {
 /* ── 메인 패널 ───────────────────────────────────────────────────── */
 .main-panel {
   flex: 1; overflow-y: auto; background: var(--bg);
+  /* 🔧 2026-12-08(크롬 이식): flex item 기본 min-height:auto 면 내용이 길 때 패널이 안 줄고 body 를 넘겨
+     페이지 전체가 스크롤돼 하단 위치가 어긋난다. 0 으로 패널 안에서만 스크롤. */
+  min-height: 0;
 }
 
 /* ── 고객사 리스트 ──────────────────────────────────────────────── */

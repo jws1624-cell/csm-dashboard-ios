@@ -1585,6 +1585,9 @@ function applyDetailTabVisibility() {
   // account/loading/empty/error 뷰에선 showView가 caseList를 직접 숨기므로 여기선 cases 탭 조건만 본다.
   const inListMode = _currentView === 'account' || _currentView === 'loading' || _currentView === 'empty' || _currentView === 'error';
   set('caseList', tab === 'cases' && (hasAccount || _currentView === 'cases') && !inListMode);
+  // 🔧 2026-12-08(크롬 v1.45.0 이식): 목록 스켈레톤(72px×8)은 ONE360 탭이 보이는 동안 항상 숨긴다.
+  //   로딩 중 탭 클릭 등 showView 를 안 거치는 경로에서 스켈레톤이 탭 데이터 아래 남아 하단 빈 스크롤.
+  set('skeletonList', isSkeletonListVisible(_currentView, hasAccount, tab));
 
   // ONE360 탭에선 "케이스가 없습니다" emptyState를 강제로 숨긴다.
   if (hasAccount && tab !== 'cases') set('emptyState', false);
@@ -1623,6 +1626,92 @@ function showView(mode) {
   }
 }
 
+// 상세 탭 제목용 고객사 표시명. 이름 조회 전(새 고객사 선택 직후)엔 'null — Contract' 대신 CRM 번호로.
+//   🔧 2026-12-08(Codex 재검증 LOW): doSearch 가 새 고객사를 첫 await 전에 세우면서 이름이 아직 없을 수 있다.
+function selectedAccountLabel() {
+  if (!_selectedAccount) return '';
+  return _selectedAccount.name || `CRM ${String(_selectedAccount.crmId).replace(/^0+/, '')}`;
+}
+
+// ── 통합검색·고객사 전환 헬퍼 (크롬 v1.45.0 이식 — unified-search-flow.test.js 가 소스에서 추출해 검증) ──
+// 🔧 2026-12-08 사용자 보고: 숫자 검색 수십 초 무반응 + 1172796 결과 없음 / 고객사 전환 시 이전 화면 잔존 /
+//   탭 하단 빈 스크롤. 실측: 숫자면 로컬 JSON 만 봐서 ITSM 고객(1.6초)을 놓침, numberLIKE 61.6초 타임아웃.
+//   iOS 차이: 진행 타이머는 넣지 않음(CSMSession 단계 문구를 매초 덮어씀). 검색어 교체는 기존 _searchGen 이 처리.
+
+// 숫자 입력 → ITSM 고객사 CRM/ERP 정확 매칭 경로(0-패딩 10자리). 정렬 포함 — ITSM ACL 무정렬+작은 limit 0건 함정 회피.
+function crmAccountLookupPath(q) {
+  if (!/^\d{1,10}$/.test(q)) return null;
+  const stripped = q.replace(/^0+/, '');
+  if (!stripped) return null;
+  const padded = stripped.padStart(10, '0');
+  return `/api/now/table/customer_account?sysparm_query=u_sap_crm_bp_number=${padded}^ORnumber=${padded}^ORDERBYDESCu_sap_crm_bp_number&sysparm_fields=name,number,u_sap_crm_bp_number&sysparm_limit=20&sysparm_exclude_reference_link=true`;
+}
+
+// 숫자 입력 → 케이스 쿼리(전부 정확 매칭). 실측 형식: number = CS+연도4+10자리(0패딩, CS20260014067602),
+//   correlation_display = 번호/연도(7자리 1671561/2026, 8자리 14067602/2026 공존).
+//   앞자리 0·연도 생략 입력 허용(올해·작년 자동). 과거 numberLIKE(61.7초)·account.nameLIKE 제거.
+//   번호 "중간 일부"만 넣는 검색은 지원 안 함(의도). 고객사가 매칭되면 그 고객 케이스도 CRM IN 절로.
+const CASE_FIRST_YEAR = 2020; // CS번호 연도 하한. 과거 numberLIKE 는 연도 무관 매칭 → 정확매칭 후보를 2020~올해로(7개 IN 1.3초 실측)
+function numericCaseQueries(q, accountHits, year = new Date().getFullYear()) {
+  const qs = [];
+  const years = [];
+  for (let y = year; y >= CASE_FIRST_YEAR; y--) years.push(y);
+  if (/^20\d{12}$/.test(q)) {
+    qs.push(`numberINCS${q}`);                       // CS 만 뺀 전체 번호(20260014067602)
+  } else {
+    const n = q.replace(/^0+/, '');
+    // correlation_display 번호는 6자리 이상(0 없이 저장). 입력의 앞자리 0 은 떼고 비교.
+    if (/^\d{6,10}$/.test(n)) {
+      qs.push(`correlation_displayIN${years.map(y => encodeURIComponent(`${n}/${y}`)).join(',')}`);
+    }
+    // CS번호 뒤 10자리: 0 을 붙여 넣은 짧은 번호(0000012345 → CS…0000012345)도 정확매칭(Codex MEDIUM).
+    //   입력이 6자리 이상일 때만(너무 짧은 숫자는 의미 없는 후보 남발).
+    if (q.length >= 6 && n && n.length <= 10) {
+      qs.push(`numberIN${years.map(y => `CS${y}${n.padStart(10, '0')}`).join(',')}`);
+    }
+  }
+  const crmIds = (accountHits || []).slice(0, 20).map(a => String(a.crmId)).filter(Boolean);
+  if (crmIds.length) qs.push(`account.u_sap_crm_bp_numberIN${crmIds.map(id => encodeURIComponent(id)).join(',')}^ORDERBYDESCsys_updated_on`);
+  return qs;
+}
+
+// ITSM customer_account 행 → 검색 결과 고객사 카드 모델.
+function itsmAccountHits(data) {
+  return (data?.result || [])
+    .map(a => ({ crmId: a.u_sap_crm_bp_number || a.number || '', name: (a.name || '').replace(/\s*\([^)]*\)\s*$/, '').trim() }))
+    .filter(a => a.crmId && a.name);
+}
+
+// 기존 목록 스켈레톤(.skeleton-item)을 그대로 재사용한 행 n개.
+function skeletonRowsHtml(n) {
+  return Array.from({ length: n }, (_, i) => `<div class="skeleton-item" style="--i:${i}"></div>`).join('');
+}
+
+// 고객사 전환 시 탭 패널 placeholder. 로더들이 panel.querySelector('.overview-section-body') 에 진행 문구를
+//   쓰므로 그 구조는 유지하고 안에만 스켈레톤을 넣는다(구조를 지우면 body=null 로 로더 오류).
+function detailPanelPlaceholderHtml() {
+  return `<div class="overview-section"><div class="overview-section-body">${skeletonRowsHtml(3)}</div></div>`;
+}
+
+// 목록 스켈레톤 표시 규칙: 로딩 중이고, ONE360 탭(자체 placeholder 보유)이 보이지 않을 때만.
+function isSkeletonListVisible(view, hasAccount, tab) {
+  return view === 'loading' && !(hasAccount && tab !== 'cases');
+}
+
+const DETAIL_PANEL_IDS = ['contractTab', 'oppTab', 'cacvTab', 'consumptionTab', 'ai360Tab', 'downtimeTab'];
+// 고객사 전환 즉시 이전 고객사 탭 내용을 지운다(새 데이터 도착 전 이전 화면이 보이는 혼선 제거).
+function clearDetailPanels() {
+  for (const id of DETAIL_PANEL_IDS) {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = detailPanelPlaceholderHtml();
+  }
+}
+// 메인 패널 스크롤 맨 위로(고객사·탭 전환 시 이전 스크롤 위치가 남아 빈 영역부터 보이는 것 방지).
+function resetMainScroll() {
+  const mp = document.getElementById('mainPanel');
+  if (mp) mp.scrollTop = 0;
+}
+
 // ── 조회 ─────────────────────────────────────────────────────────────
 // 통합 검색: 고객사 카드 + 케이스 카드 혼합 표시
 // - 숫자: korea-accounts CRM ID 매칭 → 고객사 카드, 동시에 케이스 번호 조회 → 케이스 카드
@@ -1632,7 +1721,14 @@ async function searchUnified(q) {
   // 🚨 P1-2: 통합 검색도 doSearch 와 같은 _searchGen 체계를 공유한다. 입구에서 세대 증가 →
   //   이후 어떤 검색(unified/doSearch)이 시작돼도 이 검색의 늦은 renderUnified 가 화면을 못 덮는다.
   const _myGen = ++_searchGen;
+  const isCurrent = () => _myGen === _searchGen;
+  // 🔧 2026-12-08: 고객사 상세를 먼저 닫는다. 안 닫으면 showView('loading')·showView('account') 가 상세
+  //   컨테이너를 못 숨겨(=!_selectedAccount 기준) 로딩·결과가 이전 고객 상세 뒤에 묻힌다.
+  _selectedAccount = null;
+  _accountDetailTab = 'cases';
+  resetDetailContext();
   showView('loading');
+  resetMainScroll();
   setProgress(t('sessionChecking')); // 세션 확보 await 동안 빈 스켈레톤 대신 안내(이후 CSMSession 콜백이 단계별로 덮어씀)
   const stripped = q.replace(/^0+/, '');
   const isNumeric = /^\d+$/.test(q);
@@ -1641,6 +1737,15 @@ async function searchUnified(q) {
   let accountHits;
   if (isNumeric) {
     accountHits = localAccounts.filter(a => String(a.crmId).replace(/^0+/, '') === stripped);
+    // 🔧 2026-12-08: 로컬 사전에 없으면 ITSM 고객사 CRM/ERP 정확 매칭(1.6초 실측). 과거엔 로컬만 봐서
+    //   ITSM 에 있는 고객(1172796 Jubilant Pharmova 등)도 "결과 없음".
+    if (!accountHits.length) {
+      const lookupPath = crmAccountLookupPath(q);
+      if (lookupPath) {
+        try { accountHits = itsmAccountHits(await itsmFetch(lookupPath)); }
+        catch (e) { console.warn('[CSM] searchUnified 숫자 고객사 ITSM 조회 실패', e.message); }
+      }
+    }
   } else {
     // 🚨 2026-11-13(크롬 v1.38.52 이식): 고객사 매칭을 자동완성(handleAccountInput)과 동일한 ITSM
     //   customer_account nameCONTAINS 전역 조회로 통일. 과거엔 로컬 korea-accounts.json 서브셋만
@@ -1670,6 +1775,9 @@ async function searchUnified(q) {
   }
 
   console.log('[CSM] accountHits=', accountHits.length, accountHits.map(a => a.name));
+  if (!isCurrent()) return;
+  // 🔧 2026-12-08: 고객사 카드를 케이스 조회를 기다리지 않고 먼저 보여준다(케이스 자리는 스켈레톤).
+  if (accountHits.length) renderUnified(accountHits, [], q, { casesPending: true });
 
   // 케이스 조회 후 통합 표시 (고객사 + 케이스)
   try {
@@ -1677,22 +1785,8 @@ async function searchUnified(q) {
     let caseHits = [];
 
     if (isNumeric) {
-      // 숫자 입력 → 여러 패턴 병렬 시도
-      const queries = [];
-
-      // 1) correlation_display (6~7자리 케이스 번호)
-      if (/^\d{6,7}$/.test(q)) {
-        queries.push(`correlation_display=${encodeURIComponent(q + '/2026')}`);
-        queries.push(`correlation_display=${encodeURIComponent(q + '/2025')}`);
-      }
-
-      // 2) number LIKE (CS번호 부분 매칭)
-      queries.push(`numberLIKE${encodeURIComponent(q)}`);
-
-      // 3) account.name 부분 매칭 (숫자가 고객사명에 포함된 경우)
-      if (accountHits.length) {
-        queries.push(`account.nameLIKE${encodeURIComponent(accountHits[0].name.split(' ')[0])}`);
-      }
+      // 숫자 입력 → 정확 매칭 쿼리 병렬(🔧 2026-12-08: numberLIKE 61.7초·account.nameLIKE 제거, numericCaseQueries)
+      const queries = numericCaseQueries(q, accountHits);
 
       // 병렬 실행
       console.log('[CSM] searchUnified 쿼리들:', queries);
@@ -1747,10 +1841,11 @@ async function searchUnified(q) {
   }
 }
 
-function renderUnified(accountHits, caseHits, q) {
+function renderUnified(accountHits, caseHits, q, opts = {}) {
   const list = document.getElementById('accountList');
+  const casesPending = !!opts.casesPending; // 🔧 2026-12-08: 고객사 먼저 렌더, 케이스는 스켈레톤으로 대기
 
-  if (!accountHits.length && !caseHits.length) {
+  if (!accountHits.length && !caseHits.length && !casesPending) {
     document.getElementById('emptyState').textContent = `${t('searchNoResult')}: ${q}`;
     showView('empty');
     return;
@@ -1773,7 +1868,10 @@ function renderUnified(accountHits, caseHits, q) {
       </div>`;
     }).join('');
   }
-  if (caseHits.length) {
+  if (casesPending) {
+    html += `<div class="search-section-label">${t('searchSectionCase')}</div>`;
+    html += skeletonRowsHtml(3);
+  } else if (caseHits.length) {
     html += `<div class="search-section-label">${t('searchSectionCase')}</div>`;
     html += caseHits.map(c => buildCaseItemHtml(c)).join('');
   }
@@ -1928,6 +2026,29 @@ async function searchCaseDirectly(q) {
 async function doSearch(crmIds, overrideAccountName) {
   console.log('[CSM] doSearch 시작 crmIds=', crmIds);
   const _myGen = ++_searchGen;  // 이 검색의 세대. await 뒤 _myGen !== _searchGen 이면 더 새 검색이 시작된 것.
+  // 🔧 2026-12-08: 이전 고객사 탭 내용을 즉시 지우고(스켈레톤) Cases 로딩으로 전환 + 스크롤 맨 위.
+  //   과거엔 ITSM 고객 조회가 끝나 _selectedAccount 가 바뀔 때까지 이전 고객사 탭(consumption 등)이 보였다.
+  //   iOS 는 고객사 선택 시 원래 Cases 탭으로 가므로(아래 _accountDetailTab='cases') 그 전환을 앞당긴 것.
+  // 🔧 (Codex MEDIUM) 새 고객사 컨텍스트도 첫 await 전에 세운다. 과거엔 ITSM 조회가 끝날 때까지
+  //   _selectedAccount·탭 캐시가 이전 고객(A) 것이라, 그 사이 Contract 를 누르면 A 의 캐시가 그려졌다.
+  //   prevCrm 은 아래 컨텍스트 확정부(워밍업·캐시 무효화 판정)에서 쓰므로 여기서 먼저 캡처.
+  const _prevCrmAtStart = _selectedAccount && _selectedAccount.crmId;
+  if (crmIds.length === 1) {
+    _selectedAccount = { crmId: crmIds[0], name: overrideAccountName || null };
+    if (_prevCrmAtStart !== crmIds[0]) resetDetailContext();
+  } else {
+    _selectedAccount = null;
+    resetDetailContext();
+  }
+  clearDetailPanels();
+  // 🔧 2026-12-08(Codex 재검증 MEDIUM): 이전 고객사 케이스 목록·조회 대상도 함께 비운다. 안 비우면 새 고객사
+  //   조회가 끝나기 전 Cases 탭을 눌렀을 때 이전 고객사 케이스가 새 고객사 이름 아래 그려졌다.
+  //   (_lastTargets 는 아래에서 finalTargets 로 다시 채워진다. 호출부는 doSearch 호출 전에 이미 값을 읽음.)
+  _rawCases = [];
+  currentCases = [];
+  _lastTargets = null;
+  _accountDetailTab = 'cases';
+  resetMainScroll();
   showView('loading');
   setProgress(t('sessionChecking')); // 세션 확보+customer_account 선조회 구간을 메움(1654의 itsmFetching 전까지 공백이던 자리)
   document.getElementById('resultCount').textContent = '';
@@ -1956,6 +2077,11 @@ async function doSearch(crmIds, overrideAccountName) {
       } else {
         titleEl.textContent = targets.map(tg => tg.name || tg.crmId).join(', ');
       }
+    }
+    // 🔧 2026-12-08: 시작 시 세운 새 고객사 컨텍스트에 로컬 매핑 이름 보강(탭 제목이 CRM 번호 대신 이름).
+    if (crmIds.length === 1 && _selectedAccount && _selectedAccount.crmId === crmIds[0]
+        && !_selectedAccount.name && targets[0] && targets[0].name) {
+      _selectedAccount.name = targets[0].name;
     }
   }
 
@@ -1998,7 +2124,7 @@ async function doSearch(crmIds, overrideAccountName) {
   // 복수 고객사면 null로 두어 상세 탭을 숨긴다(Chrome 원본과 동일).
   // 선택된 고객사가 바뀌면 ONE360 캐시 무효화.
   if (finalTargets.length === 1) {
-    const prevCrm = _selectedAccount && _selectedAccount.crmId;
+    const prevCrm = _prevCrmAtStart; // 시작 시 캡처값(위에서 _selectedAccount 를 이미 새 고객으로 바꿨으므로)
     _selectedAccount = { crmId: finalTargets[0].crmId, name: finalTargets[0].name };
     if (prevCrm !== _selectedAccount.crmId) {
       resetDetailContext();
@@ -3697,12 +3823,9 @@ async function init() {
       return;
     }
 
-    // 6~7자리 숫자 → 케이스 번호로만 간주 (CRM ID는 고객사 리스트에서만)
-    if (/^\d{6,7}$/.test(q)) {
-      console.log('[CSM] → searchCaseDirectly (6~7자리 케이스)');
-      searchCaseDirectly(q);
-      return;
-    }
+    // 🔧 2026-12-08: 과거 "6~7자리 숫자 → 케이스 번호로만" 분기 제거. 7자리 CRM(1172796 등)이 케이스로만
+    //   조회돼 "결과 없음"이었다. 순수 숫자는 통합검색이 고객사(CRM/ERP)+케이스(correlation/CS번호 정확매칭)를
+    //   함께 찾는다. 형식만으로 케이스가 확실한 입력(CS…·번호/연도·14자리+)만 위에서 직접 검색.
 
     // 그 외 모두 → 통합 검색 (고객사 + 케이스 혼합)
     console.log('[CSM] → searchUnified');
@@ -3746,6 +3869,7 @@ async function init() {
       if (!_selectedAccount) return;
       _accountDetailTab = tab.dataset.tab;
       applyDetailTabVisibility();
+      resetMainScroll(); // 🔧 2026-12-08: 탭 전환 시 이전 탭 스크롤 위치 잔존 방지
       if (_accountDetailTab === 'contract') loadDetailTab('contract');
       else if (_accountDetailTab === 'opp') loadDetailTab('opp');
       else if (_accountDetailTab === 'cacv') loadDetailTab('cacv');
@@ -6265,7 +6389,7 @@ function renderContract() {
 
   if (!rows.length) {
     body.innerHTML = '<div style="color: var(--text-muted); font-size: 12px;">계약 정보가 없습니다.</div>';
-    resetRootPanel('contract', `${_selectedAccount.name} — Contract`, []);
+    resetRootPanel('contract', `${selectedAccountLabel()} — Contract`, []);
     return;
   }
 
@@ -6328,7 +6452,7 @@ function renderContract() {
     };
   });
 
-  resetRootPanel('contract', `${_selectedAccount.name} — Contract`, sections);
+  resetRootPanel('contract', `${selectedAccountLabel()} — Contract`, sections);
 }
 
 // ── cACV 탭 데이터 로드 ──────────────────────────────────────────────
@@ -6383,7 +6507,7 @@ function renderCACV() {
 
   if (!cacv.length) {
     body.innerHTML = '<div style="color: var(--text-muted); font-size: 12px;">cACV 데이터가 없습니다.</div>';
-    resetRootPanel('cacv', `${_selectedAccount.name} — cACV`, []);
+    resetRootPanel('cacv', `${selectedAccountLabel()} — cACV`, []);
     return;
   }
 
@@ -6499,7 +6623,7 @@ function renderCACV() {
       };
     });
 
-    resetRootPanel('cacv', `${_selectedAccount.name} — cACV`, sections);
+    resetRootPanel('cacv', `${selectedAccountLabel()} — cACV`, sections);
   }
 }
 
@@ -6617,10 +6741,10 @@ function renderConsumption() {
     const onlyCredit = [];
     appendUsageBasedSection(onlyCredit, _consumptionAll.usageBased, activeSaNames);
     if (onlyCredit.length) {
-      resetRootPanel('consumption', `${_selectedAccount.name} — Consumption`, onlyCredit);
+      resetRootPanel('consumption', `${selectedAccountLabel()} — Consumption`, onlyCredit);
     } else {
       body.innerHTML = '<div style="color: var(--text-muted); font-size: 12px;">사용량 데이터가 없습니다.</div>';
-      resetRootPanel('consumption', `${_selectedAccount.name} — Consumption`, []);
+      resetRootPanel('consumption', `${selectedAccountLabel()} — Consumption`, []);
     }
     return;
   }
@@ -6705,7 +6829,7 @@ function renderConsumption() {
   //   실패(ok:false)도 appendUsageBasedSection 이 creditFailHint 안내로 자체 처리(별도 diag 불필요).
   appendUsageBasedSection(sections, _consumptionAll.usageBased, activeSaNames);
 
-  resetRootPanel('consumption', `${_selectedAccount.name} — Consumption`, sections);
+  resetRootPanel('consumption', `${selectedAccountLabel()} — Consumption`, sections);
 }
 
 // € 포맷터 (천단위 콤마).

@@ -475,7 +475,8 @@ test('소스 가드: sidepanel 조회 래퍼에 one360CacheQuery read-through �
 
   // 🚨 정합성: 세 캐시 헬퍼 본문 어디에도 ensureSession/invalidate 가 없어야 한다(재인증 소유권 = live 전용).
   const helperStart = js.indexOf('async function getOne360CookieHeader(');
-  const helperEnd = js.indexOf('async function one360GetAccount(');
+  // 2026-12-08: v2.6.19(565db6d)에서 one360GetAccount(account 선행 live) 삭제 → 헬퍼 블록 끝 표시를 바로 뒤 함수로.
+  const helperEnd = js.indexOf('async function one360GetContract(');
   assert.ok(helperStart > 0 && helperEnd > helperStart, '캐시 헬퍼 블록 추출');
   const helperBlock = js.slice(helperStart, helperEnd);
   // 주석에는 "ensureSession 을 호출 안 함" 설명이 있으므로, 실제 "호출"(식별자+'(') 만 금지한다.
