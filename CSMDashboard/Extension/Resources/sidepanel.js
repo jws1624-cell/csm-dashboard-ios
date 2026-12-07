@@ -5109,9 +5109,13 @@ async function one360GetOpp(accountId) {
 
 async function one360GetConsumption(accountId, guId) {
   // read-through: 캐시 HIT이면 byMetric → snapshot 행배열 어댑터로 즉답. MISS/에러면 폴백.
+  // 🔧 2026-12-07(수정2): byMetric(subscription) 0이어도 usageBased(BTP credit) 있으면 HIT(라이브 폴백 안 함).
+  //   credit 만 있는 고객이 매번 라이브로 떨어지던 문제 수정. ext background.js 와 동형.
   const adapted = await one360ConsumptionCacheGet(accountId);
-  if (adapted && Array.isArray(adapted.snapshotRows) && adapted.snapshotRows.length) {
-    const rows = adapted.snapshotRows;
+  const hasSnapshot = adapted && Array.isArray(adapted.snapshotRows) && adapted.snapshotRows.length;
+  const hasCredit = adapted && adapted.usageBased && adapted.usageBased.ok;
+  if (hasSnapshot || hasCredit) {
+    const rows = (adapted && adapted.snapshotRows) || [];
     return { ok: true, rows, fresh: rows._fresh === true };
   }
   const rows = await one360ProfileRows('licenseSnapshot', { accountId, guAccountId: guId, saIds: null, metricId: null });
