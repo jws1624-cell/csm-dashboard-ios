@@ -1736,6 +1736,7 @@ async function searchUnified(q) {
   //   컨테이너를 못 숨겨(=!_selectedAccount 기준) 로딩·결과가 이전 고객 상세 뒤에 묻힌다.
   _selectedAccount = null;
   _accountDetailTab = 'cases';
+  _lastTargets = null; // 🔧 Codex MEDIUM: 이전 고객사 대상이 남으면 이 검색 실패 후 '다시 시도'가 이전 고객사를 연다
   resetDetailContext();
   showView('loading');
   resetMainScroll();
@@ -5085,12 +5086,23 @@ async function one360Fetch(dbId, payload, host = ONE360_HOST, version = '453') {
   if (!(await window.CSMSession.ensureSession('one360'))) {
     throw new Error('ONE360 세션 확보 실패 — Safari에서 one360.for.sap 로그인 상태를 확인하세요.');
   }
-  let r;
-  try {
-    r = await one360FetchOnce(dbId, payload, host, version);
-  } catch (e) {
-    throw new Error(`ONE360 네트워크 오류: ${e.message}`);
-  }
+  // 🔧 2026-12-08(v2.6.31, 크롬 v1.45.1 이식 + Codex MEDIUM): 5xx = 서버 cold-start/게이트웨이 타임아웃.
+  //   재발사(warm)는 보통 성공 → 세션 재시도와 "별도 예산" 1회. 5xx 재발사를 세션 판정 "앞"과 "뒤" 모두에서
+  //   쓸 수 있게 해, 504→401(재발사 중 세션 만료)도 세션 재확보로, 401→504(재로그인 직후 콜드)도 재발사로 회복.
+  let serverRetried = false;
+  const fetchWith5xxRetry = async () => {
+    let res;
+    try { res = await one360FetchOnce(dbId, payload, host, version); }
+    catch (e) { throw new Error(`ONE360 네트워크 오류: ${e.message}`); }
+    if (!serverRetried && (res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504)) {
+      serverRetried = true;
+      console.log(`[CSM] ONE360 ${res.status}(cold-start 추정) → 1회 재발사`);
+      try { res = await one360FetchOnce(dbId, payload, host, version); }
+      catch (e) { throw new Error(`ONE360 네트워크 오류: ${e.message}`); }
+    }
+    return res;
+  };
+  let r = await fetchWith5xxRetry();
   // ensureSession 직후 세션이 끊긴 희박한 경우 1회 재확보 + 재시도.
   // #4: 끊긴 세션은 opaqueredirect/0/401/403 말고도 "200 + 로그인 HTML"(서버가 로그인 폼을 200으로
   //   반환), 400/405(SSO ACS에 GET 착지 등)로도 온다. 이들까지 인증실패로 보고 낙관 캐시를 폐기하지
@@ -5104,8 +5116,7 @@ async function one360Fetch(dbId, payload, host = ONE360_HOST, version = '453') {
     // 낙관 캐시('probe-ok')가 거짓 통과하지 않도록 재확보 전에 즉시 폐기(안 하면 1단계가 또 통과→무한 재시도).
     window.CSMSession.invalidate('one360');
     if (await window.CSMSession.ensureSession('one360')) {
-      try { r = await one360FetchOnce(dbId, payload, host, version); }
-      catch (e) { throw new Error(`ONE360 네트워크 오류: ${e.message}`); }
+      r = await fetchWith5xxRetry();
     }
   }
   if (!r.ok) {
