@@ -970,6 +970,28 @@ async function itsmRequest(path, options = {}, retried = false) {
   const { beforeSend, ...fetchOptions } = options;
   if (beforeSend) beforeSend();
   let response;
+  // 🔧 2026-12-08(v2.6.32, 크롬 v1.46.1 이식): 읽기(GET) 요청 30초 상한 — 응답 없는 요청이 popup 을 영구 대기시키지 않게.
+  //   타이머는 본문 소비(호출부)까지 살려 둔다(이미 끝난 요청의 abort 는 무해). 쓰기는 결과 불명 방지 위해 제외.
+  const ITSM_GET_DEADLINE_MS = 30 * 1000;
+  let deadlineSignal = null;
+  if (!write && typeof AbortController !== 'undefined' && typeof setTimeout === 'function') {
+    const ctrl = new AbortController();
+    setTimeout(() => ctrl.abort(), ITSM_GET_DEADLINE_MS);
+    deadlineSignal = ctrl.signal;
+    // 호출부 취소 signal(모달 닫기 등)이 있으면 상한과 합친다(Codex MEDIUM: 과거엔 호출 signal 이 상한을 우회).
+    if (!fetchOptions.signal) fetchOptions.signal = deadlineSignal;
+    else if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.any === 'function') fetchOptions.signal = AbortSignal.any([fetchOptions.signal, deadlineSignal]);
+    else {
+      // AbortSignal.any 미지원(구형 Safari) → 두 취소원을 수동으로 하나의 controller 로 합친다(Codex MEDIUM).
+      const merged = new AbortController();
+      const callerSig = fetchOptions.signal;
+      const fwd = () => merged.abort();
+      if (callerSig.aborted || deadlineSignal.aborted) merged.abort();
+      callerSig.addEventListener('abort', fwd, { once: true });
+      deadlineSignal.addEventListener('abort', fwd, { once: true });
+      fetchOptions.signal = merged.signal;
+    }
+  }
   try {
     response = await fetch(ITSM_BASE + path, {
       ...fetchOptions,
@@ -978,6 +1000,7 @@ async function itsmRequest(path, options = {}, retried = false) {
     });
   } catch (error) {
     error.ambiguousWrite = write;
+    if (!write && error && error.name === 'AbortError' && deadlineSignal && deadlineSignal.aborted && !(options.signal && options.signal.aborted)) throw new Error(`ITSM 응답 없음(${ITSM_GET_DEADLINE_MS / 1000}초)`);
     throw error;
   }
   const rejected = write ? [401, 403].includes(response.status) : isSessionBreakStatus(response);
@@ -1049,15 +1072,26 @@ async function itsmFetch(path, _retried = false, _tokenAcquired = false) {
     return data;
   }
 
-  // GET 요청
-  const response = await fetch(ITSM_BASE + path, {
-    credentials: 'include',
-    redirect: 'manual',
-    headers: {
-      'Accept': 'application/json',
-      'X-UserToken': gck
-    }
-  });
+  // GET 요청 — 🔧 v2.6.32(Codex MEDIUM): 일반 조회 경로(itsmFetch)에도 30초 상한(본문 소비까지 같은 signal).
+  const ITSM_GET_DEADLINE_MS = 30 * 1000;
+  const gctrl = typeof AbortController !== 'undefined' && typeof setTimeout === 'function' ? new AbortController() : null;
+  const gtimer = gctrl ? setTimeout(() => gctrl.abort(), ITSM_GET_DEADLINE_MS) : null;
+  const timeoutErr = (e) => (e && e.name === 'AbortError' ? new Error(`ITSM 응답 없음(${ITSM_GET_DEADLINE_MS / 1000}초)`) : e);
+  let response;
+  try {
+    response = await fetch(ITSM_BASE + path, {
+      credentials: 'include',
+      redirect: 'manual',
+      signal: gctrl ? gctrl.signal : undefined,
+      headers: {
+        'Accept': 'application/json',
+        'X-UserToken': gck
+      }
+    });
+  } catch (e) {
+    if (gtimer) clearTimeout(gtimer);
+    throw timeoutErr(e);
+  }
 
   console.log('[CSM] ITSM 응답:', response.status, response.type, (response.url || '').slice(0, 80));
 
@@ -1072,11 +1106,17 @@ async function itsmFetch(path, _retried = false, _tokenAcquired = false) {
   }
 
   if (!response.ok) {
+    if (gtimer) clearTimeout(gtimer);
     throw new Error(`ITSM ${response.status}`);
   }
 
-  const data = await response.json();
-  return data;
+  try {
+    return await response.json();
+  } catch (e) {
+    throw timeoutErr(e);
+  } finally {
+    if (gtimer) clearTimeout(gtimer);
+  }
 }
 
 // ── 내 계정 정보 ─────────────────────────────────────────────────────
@@ -5066,16 +5106,28 @@ window.CSMSession.registerSystem({
   },
 });
 
+// 🔧 2026-12-08(v2.6.32, 크롬 v1.46.1 이식, Codex HIGH): 요청 상한 + 느린 5xx 재발사 금지.
+//   상수는 함수 안에 둔다(테스트가 함수 단위로 추출해 실행).
 // datablock fetch 1회. 상태코드/Response를 그대로 돌려줌(판정은 상위 one360Fetch).
 async function one360FetchOnce(dbId, payload, host, version) {
   const url = `https://${host}/api/datablocks/v1/apps/${ONE360_APP_ID}/datablocks/${dbId}/fetch-data?version=${version}`;
-  const r = await fetch(url, {
+  const ONE360_ATTEMPT_MS = 90 * 1000;   // 1회 시도 상한(본문 소비까지 — 타이머 유지)
+  const ctrl = typeof AbortController !== 'undefined' && typeof setTimeout === 'function' ? new AbortController() : null;
+  if (ctrl) setTimeout(() => ctrl.abort(), ONE360_ATTEMPT_MS);
+  let r;
+  try {
+    r = await fetch(url, {
+    signal: ctrl ? ctrl.signal : undefined,
     method: 'POST',
     credentials: 'include',
     redirect: 'manual',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(payload),
   });
+  } catch (e) {
+    if (e && e.name === 'AbortError') throw new Error(`응답 없음(${ONE360_ATTEMPT_MS / 1000}초) — 서버 지연. 잠시 후 다시 시도하세요`);
+    throw e;
+  }
   return r;
 }
 
@@ -5090,11 +5142,14 @@ async function one360Fetch(dbId, payload, host = ONE360_HOST, version = '453') {
   //   재발사(warm)는 보통 성공 → 세션 재시도와 "별도 예산" 1회. 5xx 재발사를 세션 판정 "앞"과 "뒤" 모두에서
   //   쓸 수 있게 해, 504→401(재발사 중 세션 만료)도 세션 재확보로, 401→504(재로그인 직후 콜드)도 재발사로 회복.
   let serverRetried = false;
+  const ONE360_SLOW_5XX_MS = 30 * 1000; // 이보다 오래 걸린 5xx 는 재발사 안 함(59초 500 → 120초 504 = 3분 곱셈 방지)
   const fetchWith5xxRetry = async () => {
     let res;
+    const t0 = Date.now();
     try { res = await one360FetchOnce(dbId, payload, host, version); }
     catch (e) { throw new Error(`ONE360 네트워크 오류: ${e.message}`); }
-    if (!serverRetried && (res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504)) {
+    const took = Date.now() - t0;
+    if (!serverRetried && took <= ONE360_SLOW_5XX_MS && (res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504)) {
       serverRetried = true;
       console.log(`[CSM] ONE360 ${res.status}(cold-start 추정) → 1회 재발사`);
       try { res = await one360FetchOnce(dbId, payload, host, version); }
@@ -5135,7 +5190,12 @@ async function one360Fetch(dbId, payload, host = ONE360_HOST, version = '453') {
     window.CSMSession.invalidate('one360');
     throw new Error('ONE360 로그인 필요(HTML 응답)');
   }
-  const data = await r.json();
+  let data;
+  try { data = await r.json(); }
+  catch (e) {
+    if (e && e.name === 'AbortError') throw new Error('응답 없음(90초) — 서버 지연. 잠시 후 다시 시도하세요'); // Codex LOW: 본문 수신 중 상한
+    throw e;
+  }
   const rows = data?.rows || [];
   // 🚨 2026-11-12(크롬 v1.38.48 이식): SSO 미완주/죽은 세션으로도 서버가 200+빈rows 를 줄 수 있어,
   //   loader 가 빈 결과를 캐시하면 재클릭해도 재조회 skip → "데이터 없음" 박제. _fresh 로 "이 200 을
@@ -5327,12 +5387,24 @@ async function one360GetCredit(crmId) {
   return { ok: false, reason: 'NOT_FETCHED' };
 }
 
+// cACV 행을 요청 연도로 자른다(캐시 기본 범위는 최근 ~14개월이라 전년 말이 섞임). _fresh 보존.
+function filterCacvRowsToYear(rows, year) {
+  if (!year || !Array.isArray(rows)) return rows;
+  const y = String(year);
+  const out = rows.filter(r => String(((r && (r.values || r)) || {}).Month || '').startsWith(y));
+  if (rows._fresh === true) Object.defineProperty(out, '_fresh', { value: true, enumerable: false });
+  return out;
+}
 async function one360GetCACV(accountId, saFilter, year) {
   // read-through: 캐시 HIT이면 cacv 어댑터로 raw shape 변환해 즉답. MISS/에러면 폴백.
   //   year 를 flag 로 전달(캐시 command 와 일치해야 HIT; 불일치면 endpoint 가 MISS → 폴백).
-  const summary = await one360CacheQuery(accountId, 'cacv', { year });
+  // 🔧 2026-12-08: --year 를 붙이지 않는다. relay 는 --year 요청을 '그 해 1월~최신월이 전부 있을 때만' HIT 로
+  //   판정해(isPeriodComplete), 연중 계약 시작 고객(Dongkuk 2026-07~)은 영원히 MISS → 느린 라이브(59s 500→120s 504).
+  //   배치가 저장하는 기본 범위(['--cacv'] = 최근 ~14개월, 올해 포함)로 질의하면 즉시 HIT.
+  const summary = await one360CacheQuery(accountId, 'cacv', {});
   if (summary && Array.isArray(summary.cacv)) {
     let rows = window.One360CacheReadThrough.adaptCacv(summary.cacv, saBucketOf);
+    rows = filterCacvRowsToYear(rows, year); // Codex MEDIUM: 캐시(최근 ~14개월)와 라이브(그 해)의 화면 범위 일치
     // 등치: live 는 one360ProfileSaIds(saFilter) 로 SA 를 서버필터한다. 캐시 HIT 도 _saBucket 으로
     //   동일 로컬필터해야 BDC-only 요청에 BTP 행이 안 샌다. 미지정/BDC+BTP 둘 다 → 전체(live null=전체 동치).
     const sf = Array.isArray(saFilter) ? saFilter : null;
@@ -5620,23 +5692,76 @@ function renderChartBlock(block) {
   const canvas = document.createElement('canvas');
   wrapper.appendChild(canvas);
 
-  // Format values
-  const formatValue = (val) => {
+  // 값 포맷터 — fmt('eur'|'pct'|'int') 지정 가능, 없으면 block.valueFmt.
+  const fmtVal = (val, fmt) => {
     if (val == null) return null;
-    if (block.valueFmt === 'eur') return Number(val).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
-    if (block.valueFmt === 'int') return Number(val).toLocaleString('en-US', { maximumFractionDigits: 0 });
-    return val;
+    const f = fmt || block.valueFmt;
+    if (f === 'eur') return '€' + Number(val).toLocaleString('en-US', { maximumFractionDigits: 0 });
+    if (f === 'pct') return Number(val).toFixed(2) + '%';
+    if (f === 'int') return Number(val).toLocaleString('en-US', { maximumFractionDigits: 0 });
+    return String(val);
   };
 
-  // Chart.js config
-  const datasets = block.series.map(s => ({
-    label: s.label,
-    data: s.values,
-    backgroundColor: s.tone === 'ok' ? '#4caf50' : s.tone === 'warn' ? '#ff9800' : '#0078d4',
-    borderColor: s.tone === 'ok' ? '#388e3c' : s.tone === 'warn' ? '#f57c00' : '#005a9e',
-    borderWidth: 1,
-    tension: block.mode === 'line' ? 0.3 : 0
-  }));
+  // 보조축(axis:'right')을 쓰는 series가 있으면 dual-axis 구성.
+  const hasRight = block.series.some(s => s.axis === 'right');
+
+  // Chart.js config — series별 type(bar/line)·축·색 지정 지원.
+  const colorOf = (tone, border) => {
+    if (tone === 'forecast') return border ? '#7a8ca3' : '#9fb0c4';
+    if (tone === 'ok') return border ? '#388e3c' : '#4caf50';
+    if (tone === 'warn') return border ? '#f57c00' : '#ff9800';
+    return border ? '#005a9e' : '#0078d4';
+  };
+  // 🔧 2026-12-08(작업 A): series 확장 — dashed(예측 점선), role:'band'(lo/hi 95% 구간 fill),
+  //   diff(MoM% 배열 → 점 색 상승 green/하락 red + 툴팁), block.compact(미니 스파크라인).
+  const diffColor = (d, fallback) => (d == null ? fallback : d > 0 ? '#388e3c' : d < 0 ? '#d32f2f' : fallback);
+  const datasets = block.series.flatMap(s => {
+    if (s.role === 'band') {
+      const common = { type: 'line', borderWidth: 0, pointRadius: 0, pointHitRadius: 0, tension: 0.3,
+        yAxisID: 'y', _hideLegend: true, _fmt: s.valueFmt };
+      return [
+        { ...common, label: `${s.label} 하한`, data: s.lo, fill: false, backgroundColor: 'transparent' },
+        { ...common, label: s.label, data: s.hi, fill: '-1', backgroundColor: 'rgba(0, 120, 212, 0.12)', _hideLegend: false },
+      ];
+    }
+    const isLine = s.type === 'line' || (!s.type && block.mode === 'line');
+    const base = s.color || colorOf(s.tone, true); // series.color: 다중 메트릭 구분(Consumption 사용률)
+    return [{
+      type: isLine ? 'line' : 'bar',
+      label: s.label,
+      data: s.values,
+      backgroundColor: s.color || colorOf(s.tone, false),
+      borderColor: base,
+      borderWidth: isLine ? (block.compact ? 1.5 : 2) : 1,
+      borderDash: s.dashed ? [6, 4] : undefined,
+      tension: isLine ? 0.3 : 0,
+      yAxisID: s.axis === 'right' ? 'yRight' : 'y',
+      _fmt: s.valueFmt,
+      _diff: Array.isArray(s.diff) ? s.diff : null,
+      pointRadius: isLine ? (block.compact ? 2 : (s.dashed ? 2 : 3)) : undefined,
+      pointBackgroundColor: Array.isArray(s.diff) ? s.diff.map(d => diffColor(d, base)) : undefined,
+      pointBorderColor: Array.isArray(s.diff) ? s.diff.map(d => diffColor(d, base)) : undefined,
+    }];
+  });
+
+  if (block.compact) wrapper.classList.add('compact');
+  const scales = block.compact
+    ? { x: { display: false }, y: { display: false, beginAtZero: false } }
+    : block.showAxis ? {
+    y: {
+      beginAtZero: block.beginAtZero !== false, // cACV 트렌드는 false — €18k 근처 변화가 평탄하게 묻히지 않게
+      position: 'left',
+      ticks: { callback: (val) => fmtVal(val) },
+    },
+  } : false;
+  if (scales && hasRight) {
+    scales.yRight = {
+      beginAtZero: true,
+      position: 'right',
+      grid: { drawOnChartArea: false },
+      ticks: { callback: (val) => val.toFixed(2) + '%' },
+    };
+  }
 
   const config = {
     type: block.mode === 'line' ? 'line' : 'bar',
@@ -5648,30 +5773,31 @@ function renderChartBlock(block) {
       responsive: true,
       maintainAspectRatio: false,
       plugins: {
-        legend: { display: datasets.length > 1 },
+        legend: {
+          display: !block.compact && (block.showLegend === true || datasets.filter(d => !d._hideLegend).length > 1),
+          labels: { filter: (item, data) => !data.datasets[item.datasetIndex]._hideLegend },
+        },
         tooltip: {
+          filter: (item) => !(item.dataset._hideLegend && /하한$/.test(item.dataset.label || '')),
           callbacks: {
             label: (ctx) => {
               let label = ctx.dataset.label || '';
               if (label) label += ': ';
-              const formatted = formatValue(ctx.parsed.y);
-              label += block.valueFmt === 'eur' ? `€${formatted}` : formatted;
-              return label;
+              return label + fmtVal(ctx.parsed.y, ctx.dataset._fmt);
+            },
+            afterLabel: (ctx) => {
+              const d = ctx.dataset._diff && ctx.dataset._diff[ctx.dataIndex];
+              return d == null ? '' : `MoM ${d >= 0 ? '+' : ''}${d.toFixed(1)}%`;
+            },
+            afterBody: (items) => {
+              if (!block.tooltipExtra || !items.length) return [];
+              const extra = block.tooltipExtra[items[0].dataIndex];
+              return Array.isArray(extra) ? extra : (extra ? [extra] : []);
             }
           }
         }
       },
-      scales: block.showAxis ? {
-        y: {
-          beginAtZero: true,
-          ticks: {
-            callback: (val) => {
-              const formatted = formatValue(val);
-              return block.valueFmt === 'eur' ? `€${formatted}` : formatted;
-            }
-          }
-        }
-      } : false
+      scales
     }
   };
 
@@ -6551,131 +6677,123 @@ async function loadCACV() {
 function renderCACV() {
   const cacvTab = document.getElementById('cacvTab');
   if (!cacvTab || !_cacvAll) return;
-  const body = cacvTab.querySelector('.overview-section-body');
+  setProgress(''); // 조회 완료 렌더(데이터 0건 포함) → SSO 진행 메시지 제거
 
   const activeSaNames = selectedSaNames();
   const cacv = (_cacvAll.rows || []).filter(row => bucketMatches(row, activeSaNames));
 
   if (!cacv.length) {
+    const body = cacvTab.querySelector('.overview-section-body');
     body.innerHTML = '<div style="color: var(--text-muted); font-size: 12px;">cACV 데이터가 없습니다.</div>';
     resetRootPanel('cacv', `${selectedAccountLabel()} — cACV`, []);
     return;
   }
+  // 🔧 2026-12-08(작업 A, DESIGN_cACV_AI_INSIGHT.md): 1레벨(제품별 최근월 kv)·드릴다운 제거 →
+  //   SA 통합 트렌드(실측+MoM diff+선형 예측 점선+95% 밴드) + 서비스별 미니 추이를 루트에 바로 노출.
+  resetRootPanel('cacv', `${selectedAccountLabel()} — cACV`, buildCacvSections(aggregateCacvBySa(cacv)));
+}
 
-  {
-    // SA별로 그룹핑 + 제품별 집계
-    const bySa = {};
-    cacv.forEach(row => {
-      const v = row.values || row;
-      const l = row.labels || {};
-      // 제품명·SA는 사람이 읽는 label 우선 (one360-extract.js fetchCacv와 동일),
-      // label 없으면 raw value(코드값)로 폴백.
-      const sa = l.Solution_Area_ID || v.Solution_Area_ID || 'Unknown';
-      const product = l.Logical_Product_ID || v.Logical_Product_ID || '(미상 제품)';
-      const month = v.Month ? String(v.Month).slice(0, 7) : v.Month;
-      const cacvValue = Number(v.Monthly_CACV_EUR_Budget_Current_Year_Financial_Restricted || 0);
+function fmtEur(v) {
+  if (v == null || !Number.isFinite(v)) return '—';
+  return '€' + Number(v).toLocaleString('en-US', { maximumFractionDigits: 0 });
+}
 
-      if (!bySa[sa]) {
-        bySa[sa] = { products: {}, totalsByMonth: {}, months: new Set() };
+function aggregateCacvBySa(rows) {
+  const bySa = {};
+  (rows || []).forEach(row => {
+    const v = row.values || row;
+    const l = row.labels || {};
+    const sa = l.Solution_Area_ID || v.Solution_Area_ID || 'Unknown';
+    const product = l.Logical_Product_ID || v.Logical_Product_ID || '(미상 제품)';
+    const month = v.Month ? String(v.Month).slice(0, 7) : null;
+    if (!month) return;
+    const val = Number(v.Monthly_CACV_EUR_Budget_Current_Year_Financial_Restricted || 0);
+    if (!Number.isFinite(val) || !/^\d{4}-\d{2}$/.test(month)) return; // 비숫자/잘못된 월 → 버림(NaN 차트 유입 방지, Codex MEDIUM)
+    if (!bySa[sa]) bySa[sa] = { totalsByMonth: {}, products: {} };
+    const d = bySa[sa];
+    if (!d.products[product]) d.products[product] = {};
+    d.products[product][month] = (d.products[product][month] || 0) + val;
+    d.totalsByMonth[month] = (d.totalsByMonth[month] || 0) + val;
+  });
+  return bySa;
+}
+
+function buildCacvSections(bySa) {
+  const A = CacvAnalytics;
+  const ARROW = { up: '↗', flat: '→', down: '↘' };
+  const pct = (p) => (p == null ? '—' : `${p >= 0 ? '▲ +' : '▼ '}${p.toFixed(1)}%`);
+  const sections = Object.entries(bySa || {}).map(([sa, d]) => {
+    // 첫~마지막 관측월 사이를 달력으로 채운다(결측월 = null 빈칸, 간격 왜곡 방지 — Codex MEDIUM).
+    const obsMonths = Object.keys(d.totalsByMonth).sort();
+    const months = [];
+    for (let m = obsMonths[0]; m && m <= obsMonths[obsMonths.length - 1]; m = A.nextMonth(m)) months.push(m);
+    const n = months.length;
+    const sum = A.summarizeForInsight({ label: sa, totalsByMonth: d.totalsByMonth, products: d.products });
+    const f = A.linregForecast(d.totalsByMonth, 3);
+    const diffBy = Object.fromEntries(A.monthlyDiff(d.totalsByMonth).map(x => [x.month, x.deltaPct]));
+    const pts = f ? f.points : [];
+    const labels = [...months, ...pts.map(p => p.month)];
+    const lastVal = d.totalsByMonth[months[n - 1]];
+    const at = (i, hist, fut) => (i < n - 1 ? hist(i) : i === n - 1 ? lastVal : fut(pts[i - n]));
+
+    const series = [{
+      role: 'actual', label: `${sa} cACV`, tone: 'ok',
+      values: labels.map((m, i) => (i < n && d.totalsByMonth[m] != null ? d.totalsByMonth[m] : null)),
+      diff: labels.map((m, i) => (i < n && diffBy[m] != null ? diffBy[m] : null)),
+    }];
+    if (pts.length) {
+      series.push({ role: 'forecast', label: '예측(선형)', tone: 'forecast', dashed: true,
+        values: labels.map((m, i) => at(i, () => null, p => p.yhat)) });
+      if (pts.some(p => p.lo !== null)) {
+        series.push({ role: 'band', label: '95% 예측구간',
+          lo: labels.map((m, i) => at(i, () => null, p => p.lo)),
+          hi: labels.map((m, i) => at(i, () => null, p => p.hi)) });
       }
+    }
 
-      if (!bySa[sa].products[product]) {
-        bySa[sa].products[product] = { totalsByMonth: {}, months: new Set() };
+    const fc = sum.forecast;
+    let forecastTxt = '';
+    if (fc) {
+      // 구간은 명시적 하한~상한(0 하한 클램프 시 대칭 ± 는 상한을 과소·음수 하한을 암시 — Codex MEDIUM).
+      const parts = [];
+      if (fc.lo !== null && fc.hi !== null) parts.push(`${fmtEur(fc.lo)}~${fmtEur(fc.hi)}`);
+      if (fc.r2 !== null) parts.push(`R² ${fc.r2.toFixed(2)}`);
+      forecastTxt = ` · 다음달 예측 ${fmtEur(fc.yhat)}${parts.length ? ` (${parts.join(', ')})` : ''}`;
+    }
+    const lowConf = !f || !f.lowConfidence ? ''
+      : f.n <= 3 ? ` · 관측 ${f.n}개월 — 예측은 참고용`
+      : ` · 추세 불명확(R² ${f.r2.toFixed(2)}) — 예측은 참고용`;
+    const subtitle = `SA 합계 ${fmtEur(sum.lastValue)} (${sum.lastMonth}) · MoM ${pct(sum.mom.pct)} · 3개월 ${ARROW[sum.trend3]}${forecastTxt}${lowConf}`;
+
+    // 전 기간 €0 SA → 차트·예측 없이 텍스트만(실데이터 Dongkuk Technology Foundation: 0 직선 + €±1 축 + "R² 1.00" 무의미).
+    if (months.every(m => !d.totalsByMonth[m])) {
+      return { title: `cACV — ${sa}`, group: 'cacv', sa, _last: 0,
+        subtitle: `전 기간(${months[0]}~${months[n - 1]}) €0 — 미사용`,
+        blocks: Object.keys(d.products).sort().map(name => ({ kind: 'text', service: name, text: `${name} · €0 (미사용)` })) };
+    }
+    const blocks = [{ kind: 'chart', mode: 'line', valueFmt: 'eur', showAxis: true, beginAtZero: false, labels, series }];
+    // 서비스(제품)별 — 최근값 큰 순. 전 기간 0 이면 차트 없이 "미사용".
+    sum.products.forEach(p => {
+      const pm = d.products[p.name];
+      const pMonths = Object.keys(pm).sort();
+      const allZero = pMonths.every(m => !pm[m]);
+      if (allZero) {
+        blocks.push({ kind: 'text', service: p.name, text: `${p.name} · €0 (미사용)` });
+        return;
       }
-
-      bySa[sa].products[product].totalsByMonth[month] = (bySa[sa].products[product].totalsByMonth[month] || 0) + cacvValue;
-      bySa[sa].products[product].months.add(month);
-      bySa[sa].totalsByMonth[month] = (bySa[sa].totalsByMonth[month] || 0) + cacvValue;
-      bySa[sa].months.add(month);
+      blocks.push({ kind: 'text', service: p.name,
+        text: p.stale
+          ? `${p.name} · ${fmtEur(p.lastValue)} (최근 관측 ${p.lastMonth})`
+          : `${p.name} · ${fmtEur(p.lastValue)} · MoM ${pct(p.momPct)} ${ARROW[p.trend3]}${p.zeroNow ? ' ⚠ 최근월 0' : ''}` });
+      const pDiff = Object.fromEntries(A.monthlyDiff(pm).map(x => [x.month, x.deltaPct]));
+      blocks.push({ kind: 'chart', compact: true, mode: 'line', valueFmt: 'eur', labels: pMonths,
+        series: [{ label: p.name, tone: 'ok', values: pMonths.map(m => pm[m]), diff: pMonths.map(m => pDiff[m] ?? null) }] });
     });
-
-    // Build root panel (Obsidian pattern)
-    const sections = Object.entries(bySa).map(([sa, saData]) => {
-      const months = Array.from(saData.months).sort();
-      const latestMonth = months[months.length - 1];
-
-      // Root card: 제품별 최근월 cACV
-      const productRows = Object.entries(saData.products).map(([product, pData]) => {
-        const latestValue = pData.totalsByMonth[latestMonth] || 0;
-        return {
-          label: product,
-          value: `€${latestValue.toLocaleString('en-US', { maximumFractionDigits: 0 })} (${latestMonth})`
-        };
-      }).sort((a, b) => {
-        const aVal = parseFloat(a.value.replace(/[€,]/g, ''));
-        const bVal = parseFloat(b.value.replace(/[€,]/g, ''));
-        return bVal - aVal;
-      });
-
-      // Detail panel: SA 전체 차트 + 제품별 차트
-      const saChartSection = {
-        title: '월별 추이',
-        blocks: [
-          {
-            kind: 'chart',
-            mode: 'bar',
-            valueFmt: 'eur',
-            showAxis: true,
-            showValueLabels: true,
-            labels: months,
-            series: [{
-              label: `${sa} cACV`,
-              values: months.map(m => saData.totalsByMonth[m] || null),
-              tone: 'ok'
-            }]
-          },
-          {
-            kind: 'table',
-            columns: ['Month', 'SA Total (EUR)'],
-            rows: months.map(m => [m, saData.totalsByMonth[m]?.toLocaleString('en-US') || '0'])
-          }
-        ]
-      };
-
-      const productSections = Object.entries(saData.products).map(([product, pData]) => {
-        const pMonths = Array.from(pData.months).sort();
-        return {
-          title: product,
-          blocks: [
-            {
-              kind: 'chart',
-              mode: 'bar',
-              valueFmt: 'eur',
-              showAxis: true,
-              showValueLabels: true,
-              labels: pMonths,
-              series: [{
-                label: product,
-                values: pMonths.map(m => pData.totalsByMonth[m] || null),
-                tone: 'ok'
-              }]
-            },
-            {
-              kind: 'table',
-              columns: ['Month', 'cACV (EUR)'],
-              rows: pMonths.map(m => [m, pData.totalsByMonth[m]?.toLocaleString('en-US') || '0'])
-            }
-          ]
-        };
-      });
-
-      return {
-        title: `cACV — ${sa}`,
-        group: 'cacv',
-        sa,
-        blocks: [
-          { kind: 'kv', rows: productRows },
-          { kind: 'text', text: `제품 ${Object.keys(saData.products).length}개 · 최근월 ${latestMonth} (클릭하여 추이)` }
-        ],
-        detail: {
-          heading: `${sa} — cACV`,
-          sections: [saChartSection, ...productSections]
-        }
-      };
-    });
-
-    resetRootPanel('cacv', `${selectedAccountLabel()} — cACV`, sections);
-  }
+    return { title: `cACV — ${sa}`, group: 'cacv', sa, subtitle, blocks, _last: sum.lastValue || 0 };
+  });
+  sections.sort((a, b) => b._last - a._last);
+  sections.forEach(s => { delete s._last; });
+  return sections;
 }
 
 // ── Consumption 탭 데이터 로드 ────────────────────────────────────────
@@ -6777,6 +6895,150 @@ function fetchCreditAndRefresh(crmId) {
 
 // SA 필터 → 클라이언트 필터 → SA별 그룹핑 → 루트 패널 build.
 // 서비스(메트릭) 클릭 시 월별 트렌드를 지연 로드(onEnter)해 Chart.js 라인 차트로 표시.
+function layoutKey(saId, metricId) { return `${saId}|${metricId}`; }
+
+// 트렌드 캐시 엔트리(+메트릭 목록 폴백) → 루트 kv 행 { label, value, tone, key }.
+//   트렌드 최신월(No_Utilized_Max_/No_Entitled_Max_) 우선, 없으면 메트릭목록 실제값(_ActualMeasured/
+//   _Licensed) 폴백. entry=null(아직 미완료/실패)이면 value='—'(스켈레톤 채움 실패 표식).
+function computeMetricRowValue(m, saId, entry) {
+  const label = m.MetricText || m.MetricID;
+  const key = layoutKey(saId, m.MetricID);
+  const unlimited = m.Unlimited_Entitlement_Flag === 'X';
+  if (unlimited) return { label, value: '무제한', tone: undefined, key };
+  const latest = latestTrendPoint(entry);
+  const hasFallback = m._ActualMeasured != null || m._Licensed != null;
+  if (!latest && !hasFallback) return { label, value: '—', tone: undefined, key };
+  const used = latest ? latest.used : Number(m._ActualMeasured ?? 0);
+  const sub = latest ? latest.sub : Number(m._Licensed ?? 0);
+  const ratio = sub > 0 ? Math.round((used / sub) * 100) : undefined;
+  const parts = [used.toLocaleString('en-US'), sub.toLocaleString('en-US')].join(' / ');
+  const value = parts + (ratio != null ? ` (${ratio}%)` : '');
+  return { label, value, tone: ratioTone(ratio), key };
+}
+
+function buildConsumptionSections(layout, trendByMetric, now = new Date()) {
+  const A = CacvAnalytics;
+  const curMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const PALETTE = ['#0078d4', '#2e7d32', '#8e24aa', '#ef6c00', '#00897b', '#c2185b', '#5d4037', '#3949ab'];
+  const ARROW = { up: '↗', flat: '→', down: '↘' };
+  // 작은 값(0.004 등)은 유효숫자로 — 반올림 0 표기 금지(Codex LOW)
+  const n0 = (v) => (v == null ? '—' : (v !== 0 && Math.abs(v) < 1)
+    ? Number(v).toLocaleString('en-US', { maximumSignificantDigits: 3 })
+    : Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 }));
+  // null/빈값은 결측(0 아님 — Codex MEDIUM: 결측월이 0%·MoM -100%·저활용으로 둔갑)
+  const num = (v) => (v === null || v === undefined || v === '' ? NaN : Number(v));
+  const pct = (p) => (p == null ? '—' : `${p >= 0 ? '▲ +' : '▼ '}${p.toFixed(1)}%`);
+  // 최근 "달력" 3개월(마지막 관측월 포함) 안의 관측만(Codex MEDIUM)
+  const trend3 = (map) => {
+    const all = Object.keys(map).sort();
+    if (!all.length) return 'flat';
+    const lastI = A.monthIndex(all[all.length - 1]);
+    const ks = all.filter(k => A.monthIndex(k) >= lastI - 2);
+    if (ks.length < 2) return 'flat';
+    const a = map[ks[0]], b = map[ks[ks.length - 1]];
+    if (!a) return b > 0 ? 'up' : 'flat';
+    const p = (b - a) / Math.abs(a) * 100;
+    return p > 2 ? 'up' : p < -2 ? 'down' : 'flat';
+  };
+  return (layout || []).map(({ sa, list }) => {
+    const metrics = list.map(({ v: m, saId }) => {
+      const label = m.MetricText || m.MetricID;
+      const entry = trendByMetric[layoutKey(saId, m.MetricID)];
+      const used = {}, ent = {};
+      ((entry && entry.rows) || []).forEach(r => {
+        const p = r.values || r;
+        const mo = fmtMonth(p.CalendarMonthYYYYMM);
+        if (!/^\d{4}-\d{2}$/.test(mo)) return;
+        const u = num(p.No_Utilized_Max_), e = num(p.No_Entitled_Max_);
+        if (Number.isFinite(u)) used[mo] = u;
+        if (Number.isFinite(e)) ent[mo] = e;
+      });
+      const months = Object.keys(used).sort();
+      // 통계용 = 완료월만(당월 이후 제외). 완료월이 하나도 없으면 있는 그대로.
+      const doneMonths = months.filter(mo => mo < curMonth);
+      const statMonths = doneMonths.length ? doneMonths : months;
+      const partial = statMonths.length < months.length;
+      const provisional = !doneMonths.length && months.length > 0; // 당월 데이터만 → 확정 판정 보류(Codex MEDIUM)
+      const pick = (map) => Object.fromEntries(statMonths.filter(mo => map[mo] != null).map(mo => [mo, map[mo]]));
+      const usedS = pick(used), entS = pick(ent);
+      const last = statMonths[statMonths.length - 1];
+      const unlimited = m.Unlimited_Entitlement_Flag === 'X';
+      const lastUsed = last ? used[last] : null;
+      const lastEnt = last ? ent[last] : null;
+      const ratio = !unlimited && lastEnt > 0 ? lastUsed / lastEnt * 100 : null;
+      const diffs = A.monthlyDiff(usedS);
+      const mom = diffs.length ? diffs[diffs.length - 1].deltaPct : null;
+      const breach = !unlimited ? A.forecastLimitBreach(usedS, entS, 12) : null;
+      const hasAnyRatio = !unlimited && Object.keys(ent).some(mo => ent[mo] > 0 && used[mo] != null);
+      const status = (ratio == null || provisional) ? 'none' : breach && breach.status === 'over' ? 'over'
+        : breach && breach.status === 'forecast' ? 'breach' : ratio < 30 ? 'under' : 'normal';
+      // 추이 실패/없음 → 스냅샷(_ActualMeasured/_Licensed) 폴백 표기(Codex MEDIUM: 과거 iOS 는 40 / 100 (40%) 를 보여줌)
+      const snapUsed = num(m._ActualMeasured), snapLic = num(m._Licensed);
+      const snapshot = !months.length && (Number.isFinite(snapUsed) || Number.isFinite(snapLic))
+        ? { used: Number.isFinite(snapUsed) ? snapUsed : null, lic: Number.isFinite(snapLic) ? snapLic : null } : null;
+      return { id: m.MetricID, label, used, ent, months, last, lastUsed, lastEnt, ratio, mom, breach, status, unlimited,
+        trend: trend3(usedS), partial, provisional, hasAnyRatio, snapshot };
+    });
+    // 정렬: 초과 → 도달 예상(빠른 순) → 사용률 높은 순 → 사용률 없음(무제한/계약 0) → 추이 없음
+    const rank = (x) => (x.status === 'over' ? 0 : x.status === 'breach' ? 1 : x.ratio != null ? 2 : x.months.length ? 3 : 4);
+    // (최근월 계약이 비어도 과거 사용률 이력이 있으면 차트 유지 — Codex MEDIUM)
+    metrics.sort((a, b) => rank(a) - rank(b)
+      || (a.status === 'breach' && b.status === 'breach' ? a.breach.monthsAway - b.breach.monthsAway : 0)
+      || (b.ratio ?? -1) - (a.ratio ?? -1) || a.label.localeCompare(b.label));
+
+    const allMonths = [...new Set(metrics.flatMap(x => x.months))].sort();
+    const baseMonth = metrics.map(x => x.last).filter(Boolean).sort().pop();
+    const anyPartial = metrics.some(x => x.partial);
+    // 기준월보다 오래된 관측으로 끝난 메트릭 = stale(Codex MEDIUM): 자기 관측월을 표기하고 위험 집계에서 제외
+    metrics.forEach(x => { x.stale = !!(x.last && baseMonth && x.last < baseMonth); });
+    const blocks = [];
+    const rated = metrics.filter(x => x.hasAnyRatio);
+    if (rated.length && allMonths.length) {
+      const series = rated.map((x, i) => ({
+        label: x.label, color: PALETTE[i % PALETTE.length], valueFmt: 'pct',
+        values: allMonths.map(mo => (x.ent[mo] > 0 && x.used[mo] != null ? x.used[mo] / x.ent[mo] * 100 : null)),
+      }));
+      series.push({ role: 'limit', label: '계약 100%', tone: 'warn', dashed: true, valueFmt: 'pct', values: allMonths.map(() => 100) });
+      blocks.push({ kind: 'chart', mode: 'line', valueFmt: 'pct', showAxis: true, showLegend: true, labels: allMonths, series });
+    }
+    metrics.forEach(x => {
+      if (!x.months.length) {
+        if (x.snapshot) {
+          const r = x.snapshot.lic > 0 && x.snapshot.used != null ? ` (${Math.round(x.snapshot.used / x.snapshot.lic * 100)}%)` : '';
+          const u = x.unlimited ? `사용 ${n0(x.snapshot.used)} (무제한)` : `${n0(x.snapshot.used)} / ${x.snapshot.lic > 0 ? n0(x.snapshot.lic) : '—'}${r}`;
+          blocks.push({ kind: 'text', metric: x.id, text: `${x.label} · ${u} · 스냅샷 기준(월별 추이 없음)` });
+        } else {
+          blocks.push({ kind: 'text', metric: x.id, text: `${x.label} · 월별 추이 없음` });
+        }
+        return;
+      }
+      let txt;
+      if (x.unlimited) txt = `${x.label} · 사용 ${n0(x.lastUsed)} (무제한)`;
+      else {
+        const entTxt = x.lastEnt > 0 ? n0(x.lastEnt) : '— (계약값 없음)';
+        txt = `${x.label} · ${n0(x.lastUsed)} / ${entTxt}${x.ratio != null ? ` (${Math.round(x.ratio)}%)` : ''} · MoM ${pct(x.mom)} ${ARROW[x.trend]}`;
+        if (x.provisional) txt += ` · ${x.last} 진행 중(확정 전)`;
+        else if (x.stale) txt += ` · ${x.last} 기준(이후 관측 없음)`;
+        else if (x.status === 'over') txt += ' · ⚠ 한도 초과';
+        else if (x.status === 'breach') txt += ` · 한도 도달 예상 ${x.breach.month}(${x.breach.monthsAway}개월 후${x.breach.lowConfidence ? ', 참고용' : ''})`;
+        else if (x.status === 'under') txt += ' · 저활용(<30%)';
+      }
+      blocks.push({ kind: 'text', metric: x.id, text: txt });
+      if (x.hasAnyRatio) {
+        blocks.push({ kind: 'chart', compact: true, mode: 'line', labels: x.months, series: [
+          { label: 'Used', tone: 'ok', values: x.months.map(mo => x.used[mo]) },
+          { label: 'Entitled', tone: 'warn', dashed: true, values: x.months.map(mo => (x.ent[mo] != null ? x.ent[mo] : null)) },
+        ] });
+      }
+    });
+    const cnt = (st) => metrics.filter(x => x.status === st && !x.stale).length;
+    const risk = [['한도 초과', cnt('over')], ['도달 예상', cnt('breach')], ['저활용', cnt('under')]]
+      .filter(([, c]) => c > 0).map(([k, c]) => `${k} ${c}`);
+    const subtitle = `메트릭 ${metrics.length}개 · ${baseMonth || '—'} 기준${anyPartial ? ` (${curMonth} 진행 중 제외)` : ''}${risk.length ? ' · ' + risk.join(' · ') : ''}`;
+    return { title: `사용량 — ${sa}`, group: 'consumption', sa, subtitle, blocks };
+  });
+}
+
 function renderConsumption() {
   const consumptionTab = document.getElementById('consumptionTab');
   if (!consumptionTab || !_consumptionAll) return;
@@ -6801,80 +7063,23 @@ function renderConsumption() {
   }
 
   const trendByMetric = (_consumptionAll && _consumptionAll.trendByMetric) || {};
-
-  // SA별로 그룹핑
+  // 🔧 2026-12-08(크롬 v1.47.0 이식): 1레벨 kv·드릴다운 제거 → SA 통합 사용률 차트 + 메트릭별 위험 플래그.
+  //   layout 은 크롬 buildConsumptionLayout 과 같은 shape([{sa, saId, list:[{v, saId}]}]) — SA명순·메트릭명순·중복 제거.
   const bySa = {};
+  const seen = new Set();
   metrics.forEach(row => {
     const v = row.values || {};
     const sa = v.Solution_Area || 'Unknown';
     const saId = row._saId || v.Solution_Area_ID || sa;
-    if (!bySa[sa]) bySa[sa] = { saId, list: [] };
+    if (!v.MetricID) return;
+    const key = layoutKey(saId, v.MetricID);
+    if (seen.has(key)) return;
+    seen.add(key);
+    if (!bySa[sa]) bySa[sa] = { sa, saId, list: [] };
     bySa[sa].list.push({ v, saId });
   });
-
-  const sections = Object.entries(bySa).map(([sa, { saId: saGroupId, list: mList }]) => {
-    // Root card: 서비스별 트렌드 최신월 Used / Entitled (ratio%).
-    // sap-notepad metricLatestEntry와 동일 — 메트릭 목록의 _Used_1CSW(비율)가 아니라
-    // 트렌드 최신월 No_Utilized_Max_ / No_Entitled_Max_를 쓴다.
-    const serviceRows = mList.map(({ v: m, saId }) => {
-      const label = m.MetricText || m.MetricID;
-      const unlimited = m.Unlimited_Entitlement_Flag === 'X';
-      const latest = latestTrendPoint(trendByMetric[`${saId}|${m.MetricID}`]);
-      // 트렌드 최신월 우선, 없으면 메트릭 목록의 실제값(_ActualMeasured) 폴백. _Used_1CSW(비율)는 미사용.
-      const used = latest ? latest.used : Number(m._ActualMeasured ?? 0);
-      const sub = latest ? latest.sub : Number(m._Licensed ?? 0);
-      if (unlimited) return { label, value: '무제한', tone: undefined };
-      const ratio = sub > 0 ? Math.round((used / sub) * 100) : undefined;
-      const parts = [used.toLocaleString('en-US'), sub.toLocaleString('en-US')].join(' / ');
-      const value = parts + (ratio != null ? ` (${ratio}%)` : '');
-      return { label, value, tone: ratioTone(ratio) };
-    });
-
-    // 메트릭별 드릴다운 섹션 — 선조회 캐시로 즉시 차트 구성(지연 로드 불필요).
-    const detailSections = mList.map(({ v: m, saId }) => {
-      const cached = trendByMetric[`${saId}|${m.MetricID}`];
-      const title = m.MetricText || m.MetricID;
-      if (!cached || !cached.rows || !cached.rows.length) {
-        return { title, blocks: [{ kind: 'text', text: '월별 추이 데이터가 없습니다.' }] };
-      }
-      const pts = cached.rows
-        .map(r => r.values || r)
-        .sort((a, b) => String(a.CalendarMonthYYYYMM).localeCompare(String(b.CalendarMonthYYYYMM)));
-      const months = pts.map(p => fmtMonth(p.CalendarMonthYYYYMM));
-      const measured = pts.map(p => Number(p.No_Utilized_Max_ || 0));
-      const subscribed = pts.map(p => Number(p.No_Entitled_Max_ || 0));
-      return {
-        title,
-        blocks: [
-          {
-            kind: 'chart', mode: 'line', showAxis: true, labels: months,
-            series: [
-              { label: 'Used', values: measured, tone: 'ok' },
-              { label: 'Entitled', values: subscribed, tone: 'warn' }
-            ]
-          },
-          {
-            kind: 'table', columns: ['Month', 'Used', 'Entitled', '%'],
-            rows: pts.map((p, i) => {
-              const r = subscribed[i] > 0 ? Math.round((measured[i] / subscribed[i]) * 100) + '%' : '';
-              return [months[i], measured[i].toLocaleString('en-US'), subscribed[i].toLocaleString('en-US'), r];
-            })
-          }
-        ]
-      };
-    });
-
-    return {
-      title: `사용량 — ${sa}`,
-      group: 'consumption',
-      sa,
-      blocks: [
-        { kind: 'kv', rows: serviceRows },
-        { kind: 'text', text: `서비스 ${mList.length}개 (클릭하여 추이)` }
-      ],
-      detail: { heading: `${sa} — 사용량`, sections: detailSections }
-    };
-  });
+  const layout = Object.values(bySa).sort((a, b) => a.sa.localeCompare(b.sa));
+  const sections = buildConsumptionSections(layout, trendByMetric);
 
   // Usage-based (BTP Credit, CPEA/BTPEA/PAYGO) 섹션 — subscription 섹션 뒤에 append. BTP 선택 시만.
   //   실패(ok:false)도 appendUsageBasedSection 이 creditFailHint 안내로 자체 처리(별도 diag 불필요).

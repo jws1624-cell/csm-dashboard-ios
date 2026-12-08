@@ -51,6 +51,15 @@ async function run(statuses) {
   t('200 바로 성공(추가 호출 없음)', d.ok && d.fetches === 1);
   const e = await run([404]);
   t('404 등 그 외 → 재발사 없이 throw', !e.ok && e.fetches === 1);
+  console.log('[2] 상한(크롬 v1.46.1 이식)');
+  const once = body('one360FetchOnce');
+  t('one360FetchOnce: 90초 AbortController + 응답 없음 오류', /ONE360_ATTEMPT_MS = 90 \* 1000/.test(once) && /AbortError/.test(once) && /응답 없음/.test(once));
+  t('one360Fetch: 30초 넘게 걸린 5xx 는 재발사 안 함', /took <= ONE360_SLOW_5XX_MS/.test(body('one360Fetch')));
+  t('itsmRequest: 읽기 요청 30초 상한(쓰기 제외)', /ITSM_GET_DEADLINE_MS = 30 \* 1000/.test(body('itsmRequest')) && /if \(!write && typeof AbortController/.test(body('itsmRequest')));
+  t('(Codex MEDIUM) itsmFetch 일반 GET 경로도 30초 상한 + 본문까지', /ITSM_GET_DEADLINE_MS = 30 \* 1000/.test(body('itsmFetch')) && /signal: gctrl \? gctrl\.signal/.test(body('itsmFetch')));
+  t('(Codex MEDIUM) itsmRequest: 호출 signal 과 상한을 AbortSignal.any 로 합침', /AbortSignal\.any\(\[fetchOptions\.signal, deadlineSignal\]\)/.test(body('itsmRequest')));
+  t('(Codex MEDIUM) iOS cACV 캐시도 요청 연도로 자름', /rows = filterCacvRowsToYear\(rows, year\)/.test(body('one360GetCACV')));
+  t('(Codex LOW) 본문 수신 중 상한 → 응답 없음 메시지', /AbortError'\) throw new Error\('응답 없음\(90초\)/.test(body('one360Fetch')));
   console.log(`\n결과: ${pass} pass, ${fail} fail`);
   process.exit(fail ? 1 : 0);
 })();

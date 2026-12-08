@@ -1238,6 +1238,15 @@ select {
   border-radius: 4px;
 }
 
+/* 서비스별 미니 추이(스파크라인) — cACV/Consumption (크롬 v1.47.0 이식) */
+.one360-chart-wrapper.compact {
+  height: 64px;
+  margin-top: 2px;
+  padding: 4px 8px;
+}
+.one360-chart-wrapper.compact canvas {
+  max-height: 56px;
+}
 .one360-chart-wrapper canvas {
   max-height: 220px;
 }
