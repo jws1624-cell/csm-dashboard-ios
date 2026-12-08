@@ -37,6 +37,8 @@ function loadSession(opts = {}) {
     chrome: browserAPI,
     fetch: opts.fetch || (async () => ({ status: 200, type: 'basic', text: async () => '', headers: { get: () => 'application/json' }, url: '' })),
     setTimeout, clearTimeout, console,
+    // lease 하트비트용. 테스트가 끝나도 프로세스를 붙잡지 않게 unref.
+    setInterval: (f, ms) => { const h = setInterval(f, ms); if (h && h.unref) h.unref(); return h; }, clearInterval,
     AbortController: typeof AbortController !== 'undefined' ? AbortController : undefined,
   };
   sandbox.globalThis = sandbox;
@@ -148,6 +150,42 @@ async function test(name, fn) { await fn(); pass++; console.log('  ✓', name); 
     assert.strictEqual(await b.S._acquireRedirectLease(), false, 'a 보유 중 b 양보');
     await a.S._releaseRedirectLease();
     assert.strictEqual(await b.S._acquireRedirectLease(), true, '해제 후 b 획득');
+  });
+  // 2026-12-08 Lena 폰 실측: Safari 를 닫으면 popup 이 죽지만 iOS 에선 pagehide/unload 해제가 실행되지 않아
+  //   lease 가 TTL(과거 120초) 동안 남음 → 새 popup 은 lease 를 못 얻어 redirect 없이 프로브만 반복
+  //   ("Safari 가 이동조차 안 함", 25회+ 401 뒤에야 redirect). 하트비트: 보유자가 주기적으로 갱신,
+  //   갱신이 LEASE_STALE_MS(8초) 끊기면 죽은 것으로 보고 즉시 인계.
+  await test('죽은 popup 이 남긴 lease(갱신 8초+ 끊김)는 새 인스턴스가 즉시 인계', async () => {
+    const store = { _csmRedirectLease: { owner: 'inst-dead', nonce: 'dead:1', ts: Date.now() - 9000 } };
+    const b = loadSession({ store });
+    assert.strictEqual(await b.S._acquireRedirectLease(), true, '8초 넘게 갱신 없는 lease 는 stale');
+  });
+  await test('살아 있는(최근 갱신된) 다른 인스턴스 lease 는 양보', async () => {
+    const store = { _csmRedirectLease: { owner: 'inst-alive', nonce: 'alive:1', ts: Date.now() - 1000 } };
+    const b = loadSession({ store });
+    assert.strictEqual(await b.S._acquireRedirectLease(), false, '1초 전 갱신 = 살아 있음');
+  });
+  await test('stale 판정 기준 8초, 하트비트 주기 2초', async () => {
+    const { S } = loadSession();
+    assert.strictEqual(S._LEASE_STALE_MS, 8000);
+    assert.strictEqual(S._LEASE_HEARTBEAT_MS, 2000);
+  });
+  await test('보유자 하트비트: 갱신하면 ts 가 새로워져 오래 기다려도(계정 선택 90초) 뺏기지 않음', async () => {
+    const store = {};
+    const a = loadSession({ store });
+    assert.strictEqual(await a.S._acquireRedirectLease(), true);
+    store._csmRedirectLease.ts = Date.now() - 7000;        // 7초 경과(곧 stale)
+    await a.S._renewRedirectLease();                      // 하트비트 1회
+    assert.ok(Date.now() - store._csmRedirectLease.ts < 1000, '갱신 후 ts 최신');
+    const b = loadSession({ store });
+    assert.strictEqual(await b.S._acquireRedirectLease(), false, '갱신된 lease 는 양보');
+  });
+  await test('남의 lease 는 renew 해도 바뀌지 않음', async () => {
+    const old = Date.now() - 5000;
+    const store = { _csmRedirectLease: { owner: 'inst-other', nonce: 'o:1', ts: old } };
+    const a = loadSession({ store });
+    await a.S._renewRedirectLease();
+    assert.strictEqual(store._csmRedirectLease.ts, old, '소유자 아니면 갱신 금지');
   });
   await test('pagehide 리스너 등록됨 (컨텍스트 소멸 시 lease 해제)', () => {
     const { listeners } = loadSession();
