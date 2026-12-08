@@ -15,7 +15,9 @@ function body(name) {
 let pass = 0, fail = 0;
 function t(name, cond) { if (cond) pass++; else { fail++; console.log('  ✗ FAIL:', name); } }
 
+const { i18nPrelude } = require('./test-i18n-prelude');
 const R = new Function('CacvAnalytics', `
+  ${i18nPrelude(sp, 'ko')}
   ${body('layoutKey')}
   ${body('fmtMonth')}
   ${body('buildConsumptionSections')}

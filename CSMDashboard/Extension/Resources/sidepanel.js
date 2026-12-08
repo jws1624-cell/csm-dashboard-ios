@@ -91,6 +91,7 @@ let _aiBase = DEFAULT_AI_BASE;
 let _one360CacheToken = '';
 
 function getAiInsightUrl() { return `${_aiBase}/api/ai/insight`; }
+function getUsageInsightUrl() { return `${_aiBase}/api/ai/usage-insight`; }
 function getMccGenerateUrl() { return `${_aiBase}/api/mcc/generate`; }
 
 // ── i18n ─────────────────────────────────────────────────────────────
@@ -531,8 +532,109 @@ const STRINGS = {
 
 let _uiLang = 'ko';
 
+// ── 2026-12-08 추가 문구(cACV/Consumption 시각화·AI Insight·조회 상한) — 언어 설정 따라감 ──────────
+//   {var} 자리표시는 tf(key, {var}) 로 채운다. 기존 STRINGS 에 병합.
+const STRINGS_X = {
+  ko: {
+    usageTitle: '사용량',
+    cacvSaTotal: 'SA 합계', cacvNextForecast: '다음달 예측', cacvObsRef: '관측 {n}개월 — 예측은 참고용',
+    cacvUnclear: '추세 불명확(R² {r2}) — 예측은 참고용', trend3m: '3개월', unused: '미사용', lastObserved: '최근 관측 {m}',
+    latestZero: '⚠ 최근월 0', allPeriodZero: '전 기간({from}~{to}) €0 — 미사용', forecastLinear: '예측(선형)',
+    band95: '95% 예측구간', limit100: '계약 100%', metricsN: '메트릭 {n}개', basis: '{m} 기준',
+    inProgressExcl: '({m} 진행 중 제외)', overLimit: '한도 초과', reachExpected: '도달 예상', underused: '저활용',
+    overFlag: '⚠ 한도 초과', reachFlag: '한도 도달 예상 {m}({k}개월 후{ref})', refShort: ', 참고용',
+    underFlag: '저활용(<30%)', unlimitedUse: '사용 {u} (무제한)', noEntitlement: '— (계약값 없음)',
+    inProgressShort: '{m} 진행 중(확정 전)', staleShort: '{m} 기준(이후 관측 없음)',
+    snapshotBasis: '스냅샷 기준(월별 추이 없음)', noTrend: '월별 추이 없음',
+    aiGenerating: '생성 중…', aiSource: '근거: {src}{m} · 수치는 코드 계산, 서술만 AI',
+    aiGuarded: '숫자 검증을 통과하지 못해 표시하지 않습니다(날조 방지).',
+    aiFailed: 'AI Insight 생성 실패 — 탭을 다시 누르면 재시도합니다.',
+    noResponse: '응답 없음({s}초) — 탭을 다시 눌러 재시도하세요.', seconds: '{s}초', serverSlow: '(서버 응답 지연)',
+    loadContract: '계약 정보 로딩 중', loadCacv: 'cACV 정보 로딩 중', loadAi360: 'AI360 정보 로딩 중',
+    loadDowntime: 'Downtime 정보 로딩 중', loadConsumption: '사용량 정보 로딩 중', loadReport: 'Report 데이터 수집 중',
+    downtimeFailed: 'Downtime 조회 실패', retryTabHint: '탭을 다시 누르면 재조회합니다.',
+    errOne360Timeout: 'ONE360 응답 없음({s}초) — 서버 지연. 잠시 후 다시 시도하세요.', errItsmTimeout: 'ITSM 응답 없음({s}초)',
+    errOne360Login: 'ONE360 로그인 필요 — one360.for.sap 에 SSO 로그인 후 다시 시도하세요.', errorPrefix: '오류',
+  },
+  en: {
+    usageTitle: 'Consumption',
+    cacvSaTotal: 'SA total', cacvNextForecast: 'Next-month forecast', cacvObsRef: '{n} months observed — forecast for reference only',
+    cacvUnclear: 'Unclear trend (R² {r2}) — forecast for reference only', trend3m: '3-mo', unused: 'unused', lastObserved: 'last observed {m}',
+    latestZero: '⚠ latest month 0', allPeriodZero: 'Entire period ({from}~{to}) €0 — unused', forecastLinear: 'Forecast (linear)',
+    band95: '95% prediction band', limit100: 'Contract 100%', metricsN: '{n} metrics', basis: 'as of {m}',
+    inProgressExcl: '({m} in progress, excluded)', overLimit: 'Over limit', reachExpected: 'Reaching limit', underused: 'Underused',
+    overFlag: '⚠ over limit', reachFlag: 'limit expected {m} (in {k} mo{ref})', refShort: ', reference only',
+    underFlag: 'underused (<30%)', unlimitedUse: 'used {u} (unlimited)', noEntitlement: '— (no entitlement)',
+    inProgressShort: '{m} in progress (provisional)', staleShort: 'as of {m} (no later data)',
+    snapshotBasis: 'snapshot (no monthly trend)', noTrend: 'no monthly trend',
+    aiGenerating: 'Generating…', aiSource: 'Source: {src}{m} · numbers computed by code, wording by AI',
+    aiGuarded: 'Not shown: failed number verification (anti-fabrication).',
+    aiFailed: 'AI Insight failed — click the tab again to retry.',
+    noResponse: 'No response ({s}s) — click the tab again to retry.', seconds: '{s}s', serverSlow: '(server slow)',
+    loadContract: 'Loading contracts', loadCacv: 'Loading cACV', loadAi360: 'Loading AI360',
+    loadDowntime: 'Loading downtime', loadConsumption: 'Loading consumption', loadReport: 'Collecting report data',
+    downtimeFailed: 'Downtime query failed', retryTabHint: 'Click the tab again to retry.',
+    errOne360Timeout: 'ONE360 no response ({s}s) — server delay. Please retry shortly.', errItsmTimeout: 'ITSM no response ({s}s)',
+    errOne360Login: 'ONE360 login required — sign in to one360.for.sap via SSO and retry.', errorPrefix: 'Error',
+  },
+  ja: {
+    usageTitle: '使用量',
+    cacvSaTotal: 'SA合計', cacvNextForecast: '翌月予測', cacvObsRef: '観測{n}か月 — 予測は参考値',
+    cacvUnclear: 'トレンド不明確(R² {r2}) — 予測は参考値', trend3m: '3か月', unused: '未使用', lastObserved: '最終観測 {m}',
+    latestZero: '⚠ 直近月0', allPeriodZero: '全期間({from}~{to}) €0 — 未使用', forecastLinear: '予測(線形)',
+    band95: '95%予測区間', limit100: '契約100%', metricsN: 'メトリック{n}件', basis: '{m}時点',
+    inProgressExcl: '({m}は進行中のため除外)', overLimit: '上限超過', reachExpected: '到達見込み', underused: '低活用',
+    overFlag: '⚠ 上限超過', reachFlag: '上限到達見込み {m}({k}か月後{ref})', refShort: '、参考値',
+    underFlag: '低活用(<30%)', unlimitedUse: '使用 {u}(無制限)', noEntitlement: '—(契約値なし)',
+    inProgressShort: '{m}進行中(未確定)', staleShort: '{m}時点(以降の観測なし)',
+    snapshotBasis: 'スナップショット(月次推移なし)', noTrend: '月次推移なし',
+    aiGenerating: '生成中…', aiSource: '根拠: {src}{m} · 数値はコード計算、文章のみAI',
+    aiGuarded: '数値検証に失敗したため表示しません(捏造防止)。',
+    aiFailed: 'AI Insightの生成に失敗 — タブを再度押すと再試行します。',
+    noResponse: '応答なし({s}秒) — タブを再度押して再試行してください。', seconds: '{s}秒', serverSlow: '(サーバー応答遅延)',
+    loadContract: '契約情報を読み込み中', loadCacv: 'cACV情報を読み込み中', loadAi360: 'AI360情報を読み込み中',
+    loadDowntime: 'Downtime情報を読み込み中', loadConsumption: '使用量情報を読み込み中', loadReport: 'Reportデータ収集中',
+    downtimeFailed: 'Downtimeの取得に失敗', retryTabHint: 'タブを再度押すと再取得します。',
+    errOne360Timeout: 'ONE360 応答なし({s}秒) — サーバー遅延。しばらくして再試行してください。', errItsmTimeout: 'ITSM 応答なし({s}秒)',
+    errOne360Login: 'ONE360 ログインが必要 — one360.for.sap に SSO ログイン後に再試行してください。', errorPrefix: 'エラー',
+  },
+  zh: {
+    usageTitle: '使用量',
+    cacvSaTotal: 'SA 合计', cacvNextForecast: '下月预测', cacvObsRef: '观测{n}个月 — 预测仅供参考',
+    cacvUnclear: '趋势不明确(R² {r2}) — 预测仅供参考', trend3m: '3个月', unused: '未使用', lastObserved: '最近观测 {m}',
+    latestZero: '⚠ 最近月为0', allPeriodZero: '全部期间({from}~{to}) €0 — 未使用', forecastLinear: '预测(线性)',
+    band95: '95%预测区间', limit100: '合同100%', metricsN: '{n}个指标', basis: '截至{m}',
+    inProgressExcl: '(不含进行中的{m})', overLimit: '超出上限', reachExpected: '预计达到', underused: '利用率低',
+    overFlag: '⚠ 超出上限', reachFlag: '预计{m}达到上限({k}个月后{ref})', refShort: '，仅供参考',
+    underFlag: '利用率低(<30%)', unlimitedUse: '使用 {u}(无限制)', noEntitlement: '—(无合同值)',
+    inProgressShort: '{m}进行中(未确定)', staleShort: '截至{m}(之后无观测)',
+    snapshotBasis: '快照(无月度趋势)', noTrend: '无月度趋势',
+    aiGenerating: '生成中…', aiSource: '依据: {src}{m} · 数值由代码计算，仅文字由AI生成',
+    aiGuarded: '未通过数值校验，不予显示(防止捏造)。',
+    aiFailed: 'AI Insight 生成失败 — 再次点击标签重试。',
+    noResponse: '无响应({s}秒) — 请再次点击标签重试。', seconds: '{s}秒', serverSlow: '(服务器响应缓慢)',
+    loadContract: '正在加载合同', loadCacv: '正在加载cACV', loadAi360: '正在加载AI360',
+    loadDowntime: '正在加载Downtime', loadConsumption: '正在加载使用量', loadReport: '正在收集Report数据',
+    downtimeFailed: 'Downtime 查询失败', retryTabHint: '再次点击标签重新查询。',
+    errOne360Timeout: 'ONE360 无响应({s}秒) — 服务器延迟，请稍后重试。', errItsmTimeout: 'ITSM 无响应({s}秒)',
+    errOne360Login: '需要登录 ONE360 — 请通过 SSO 登录 one360.for.sap 后重试。', errorPrefix: '错误',
+  },
+};
+Object.keys(STRINGS_X).forEach(l => { STRINGS[l] = Object.assign(STRINGS[l] || {}, STRINGS_X[l]); });
 function t(key) {
   return (STRINGS[_uiLang] || STRINGS.ko)[key] || STRINGS.ko[key] || key;
+}
+function tf(key, vars) { return t(key).replace(/\{(\w+)\}/g, (_, k) => (vars && vars[k] != null ? String(vars[k]) : '')); }
+// background(언어 무관 한국어) 오류 문구 → 현재 언어. 알려진 패턴만 변환, 나머지는 원문.
+function localizeError(msg) {
+  const m = String(msg || '');
+  let r;
+  // 접두어("ONE360 네트워크 오류: " 등)가 붙어도 인식 — 위치 무관 매칭
+  if ((r = m.match(/ITSM 응답 없음\((\d+)초\)/))) return tf('errItsmTimeout', { s: r[1] });
+  if ((r = m.match(/ONE360[^\n]*응답 없음\((\d+)초\)|응답 없음\((\d+)초\) — 서버 지연/))) return tf('errOne360Timeout', { s: r[1] || r[2] });
+  if ((r = m.match(/응답 없음\((\d+)초\)/))) return tf('noResponse', { s: r[1] });
+  if (/ONE360 로그인 필요/.test(m)) return t('errOne360Login');
+  return m;
 }
 
 function applyI18n() {
@@ -6551,7 +6653,7 @@ async function loadContract() {
   } catch (err) {
     if (isStale()) return;
     console.error('[CSM] Contract 로드 실패:', err);
-    body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">오류: ${escHtml(err.message)}</div>`;
+    body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">${escHtml(t('errorPrefix'))}: ${escHtml(localizeError(err.message))}</div>`;
   }
 }
 
@@ -6669,11 +6771,93 @@ async function loadCACV() {
   } catch (err) {
     if (isStale()) return;
     console.error('[CSM] cACV 로드 실패:', err);
-    body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">오류: ${escHtml(err.message)}</div>`;
+    body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">${escHtml(t('errorPrefix'))}: ${escHtml(localizeError(err.message))}</div>`;
   }
 }
 
 // SA 필터 → 클라이언트 필터 → 제품별 집계 → 루트 패널 build.
+// ── cACV / Consumption AI Insight (DESIGN_cACV_AI_INSIGHT.md 작업 B, 2026-12-08) ─────────────
+//   값 계산은 코드(CacvAnalytics)가 끝낸 압축 요약만 서버(/api/ai/usage-insight)로 보낸다. 서버가 프롬프트·
+//   날조 가드(출력 숫자 ⊂ 입력 숫자)·캐시를 담당. 화면 표기와 같은 정밀도로 반올림해 보낸다(모델이 그대로 인용).
+const _r0 = (v) => (v == null || !Number.isFinite(v) ? null : Math.round(v));
+const _r1 = (v) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 10) / 10);
+const _r2 = (v) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 100) / 100);
+function cacvInsightInput(bySa) {
+  const A = CacvAnalytics;
+  return Object.entries(bySa || {}).map(([sa, d]) => {
+    const s = A.summarizeForInsight({ label: sa, totalsByMonth: d.totalsByMonth, products: d.products });
+    if (s.empty) return null;
+    const f = s.forecast;
+    return {
+      sa, period: s.period, lastMonth: s.lastMonth, lastValueEur: _r0(s.lastValue),
+      momPct: _r1(s.mom.pct), momAbsEur: _r0(s.mom.abs), trend3: s.trend3, alerts: s.alerts,
+      forecast: f ? { month: f.month, eur: _r0(f.yhat), loEur: _r0(f.lo), hiEur: _r0(f.hi), r2: _r2(f.r2), lowConfidence: f.lowConfidence } : null,
+      services: s.products.slice(0, 8).map(p => ({ name: p.name, lastValueEur: _r0(p.lastValue), momPct: _r1(p.momPct),
+        trend3: p.trend3, zeroNow: p.zeroNow, stale: p.stale || false, lastMonth: p.lastMonth })),
+    };
+  }).filter(Boolean);
+}
+const _usageInsightCache = new Map(); // `${kind}|${crmId}|${lang}|${json}` → { lines } | { lines:null, reason }
+const _usageInsightPending = new Map(); // 같은 키 진행 중 promise 공유
+// 탭 본문 맨 위에 AI Insight 카드를 붙인다. 같은 입력이면 메모리 캐시(서버도 입력 해시 캐시).
+async function requestUsageInsight(kind, tabId, summaries) {
+  const crmId = _selectedAccount && _selectedAccount.crmId;
+  const tab = document.getElementById(tabId);
+  const body = tab && tab.querySelector('.overview-section-body');
+  if (!crmId || !body || !Array.isArray(summaries) || !summaries.length) return;
+  const lang = _uiLang || 'ko'; // 🔧 Codex LOW: 언어를 캐시 키·stale 판정에 포함(한국어 결과를 영어 화면에 재사용 금지)
+  const card = document.createElement('div');
+  card.className = 'ai-usage-insight';
+  card.innerHTML = '<div class="ai-usage-insight-title">✨ AI Insight</div>'
+    + `<div class="ai-usage-insight-body muted">${escHtml(t('aiGenerating'))}</div>`;
+  body.prepend(card);
+  const json = JSON.stringify(summaries);
+  const key = `${kind}|${crmId}|${lang}|${json}`;
+  const tabKey = kind === 'cacv' ? 'cacv' : 'consumption';
+  const stillHere = () => card.isConnected && _selectedAccount && _selectedAccount.crmId === crmId
+    && _accountDetailTab === tabKey && (_uiLang || 'ko') === lang;
+  const show = (res) => {
+    if (!stillHere()) return;
+    const b = card.querySelector('.ai-usage-insight-body');
+    if (res && Array.isArray(res.lines) && res.lines.length) {
+      b.classList.remove('muted');
+      const months = summaries.map(x => x.lastMonth || x.baseMonth).filter(Boolean).sort();
+      const src = kind === 'cacv' ? 'ONE360 cACV' : 'ONE360 Consumption';
+      b.innerHTML = res.lines.map(l => `<div>• ${escHtml(l)}</div>`).join('')
+        + `<div class="ai-usage-insight-src">${escHtml(tf('aiSource', { src, m: months.length ? ` ~${months[months.length - 1]}` : '' }))}</div>`;
+    } else if (res && res.reason === 'unsupported-numbers') {
+      b.textContent = t('aiGuarded');
+    } else {
+      b.textContent = t('aiFailed');
+    }
+  };
+  if (_usageInsightCache.has(key)) { show(_usageInsightCache.get(key)); return; }
+  // 🔧 Codex MEDIUM: SA 토글·재렌더로 같은 입력 요청이 진행 중이면 그 promise 를 공유(중복 LLM 호출 방지)
+  let p = _usageInsightPending.get(key);
+  if (!p) {
+    p = (async () => {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 60 * 1000);
+      try {
+        const r = await fetch(getUsageInsightUrl(), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctrl.signal,
+          body: JSON.stringify({ kind, account: selectedAccountLabel(), language: lang, summaries }),
+        });
+        const res = r.ok ? await r.json() : null;
+        if (res && (Array.isArray(res.lines) || res.reason)) _usageInsightCache.set(key, res); // 네트워크/5xx 실패는 캐시 안 함
+        return res;
+      } catch (_) {
+        return null;
+      } finally {
+        clearTimeout(timer);
+        _usageInsightPending.delete(key);
+      }
+    })();
+    _usageInsightPending.set(key, p);
+  }
+  show(await p);
+}
+
 function renderCACV() {
   const cacvTab = document.getElementById('cacvTab');
   if (!cacvTab || !_cacvAll) return;
@@ -6690,7 +6874,9 @@ function renderCACV() {
   }
   // 🔧 2026-12-08(작업 A, DESIGN_cACV_AI_INSIGHT.md): 1레벨(제품별 최근월 kv)·드릴다운 제거 →
   //   SA 통합 트렌드(실측+MoM diff+선형 예측 점선+95% 밴드) + 서비스별 미니 추이를 루트에 바로 노출.
-  resetRootPanel('cacv', `${selectedAccountLabel()} — cACV`, buildCacvSections(aggregateCacvBySa(cacv)));
+  const bySa = aggregateCacvBySa(cacv);
+  resetRootPanel('cacv', `${selectedAccountLabel()} — cACV`, buildCacvSections(bySa));
+  requestUsageInsight('cacv', 'cacvTab', cacvInsightInput(bySa)); // 서버 호출만(ONE360 세션·Safari 탭 리다이렉트 불필요)
 }
 
 function fmtEur(v) {
@@ -6742,10 +6928,10 @@ function buildCacvSections(bySa) {
       diff: labels.map((m, i) => (i < n && diffBy[m] != null ? diffBy[m] : null)),
     }];
     if (pts.length) {
-      series.push({ role: 'forecast', label: '예측(선형)', tone: 'forecast', dashed: true,
+      series.push({ role: 'forecast', label: t('forecastLinear'), tone: 'forecast', dashed: true,
         values: labels.map((m, i) => at(i, () => null, p => p.yhat)) });
       if (pts.some(p => p.lo !== null)) {
-        series.push({ role: 'band', label: '95% 예측구간',
+        series.push({ role: 'band', label: t('band95'),
           lo: labels.map((m, i) => at(i, () => null, p => p.lo)),
           hi: labels.map((m, i) => at(i, () => null, p => p.hi)) });
       }
@@ -6758,18 +6944,18 @@ function buildCacvSections(bySa) {
       const parts = [];
       if (fc.lo !== null && fc.hi !== null) parts.push(`${fmtEur(fc.lo)}~${fmtEur(fc.hi)}`);
       if (fc.r2 !== null) parts.push(`R² ${fc.r2.toFixed(2)}`);
-      forecastTxt = ` · 다음달 예측 ${fmtEur(fc.yhat)}${parts.length ? ` (${parts.join(', ')})` : ''}`;
+      forecastTxt = ` · ${t('cacvNextForecast')} ${fmtEur(fc.yhat)}${parts.length ? ` (${parts.join(', ')})` : ''}`;
     }
     const lowConf = !f || !f.lowConfidence ? ''
-      : f.n <= 3 ? ` · 관측 ${f.n}개월 — 예측은 참고용`
-      : ` · 추세 불명확(R² ${f.r2.toFixed(2)}) — 예측은 참고용`;
-    const subtitle = `SA 합계 ${fmtEur(sum.lastValue)} (${sum.lastMonth}) · MoM ${pct(sum.mom.pct)} · 3개월 ${ARROW[sum.trend3]}${forecastTxt}${lowConf}`;
+      : f.n <= 3 ? ` · ${tf('cacvObsRef', { n: f.n })}`
+      : ` · ${tf('cacvUnclear', { r2: f.r2.toFixed(2) })}`;
+    const subtitle = `${t('cacvSaTotal')} ${fmtEur(sum.lastValue)} (${sum.lastMonth}) · MoM ${pct(sum.mom.pct)} · ${t('trend3m')} ${ARROW[sum.trend3]}${forecastTxt}${lowConf}`;
 
     // 전 기간 €0 SA → 차트·예측 없이 텍스트만(실데이터 Dongkuk Technology Foundation: 0 직선 + €±1 축 + "R² 1.00" 무의미).
     if (months.every(m => !d.totalsByMonth[m])) {
       return { title: `cACV — ${sa}`, group: 'cacv', sa, _last: 0,
-        subtitle: `전 기간(${months[0]}~${months[n - 1]}) €0 — 미사용`,
-        blocks: Object.keys(d.products).sort().map(name => ({ kind: 'text', service: name, text: `${name} · €0 (미사용)` })) };
+        subtitle: tf('allPeriodZero', { from: months[0], to: months[n - 1] }),
+        blocks: Object.keys(d.products).sort().map(name => ({ kind: 'text', service: name, text: `${name} · €0 (${t('unused')})` })) };
     }
     const blocks = [{ kind: 'chart', mode: 'line', valueFmt: 'eur', showAxis: true, beginAtZero: false, labels, series }];
     // 서비스(제품)별 — 최근값 큰 순. 전 기간 0 이면 차트 없이 "미사용".
@@ -6778,13 +6964,13 @@ function buildCacvSections(bySa) {
       const pMonths = Object.keys(pm).sort();
       const allZero = pMonths.every(m => !pm[m]);
       if (allZero) {
-        blocks.push({ kind: 'text', service: p.name, text: `${p.name} · €0 (미사용)` });
+        blocks.push({ kind: 'text', service: p.name, text: `${p.name} · €0 (${t('unused')})` });
         return;
       }
       blocks.push({ kind: 'text', service: p.name,
         text: p.stale
-          ? `${p.name} · ${fmtEur(p.lastValue)} (최근 관측 ${p.lastMonth})`
-          : `${p.name} · ${fmtEur(p.lastValue)} · MoM ${pct(p.momPct)} ${ARROW[p.trend3]}${p.zeroNow ? ' ⚠ 최근월 0' : ''}` });
+          ? `${p.name} · ${fmtEur(p.lastValue)} (${tf('lastObserved', { m: p.lastMonth })})`
+          : `${p.name} · ${fmtEur(p.lastValue)} · MoM ${pct(p.momPct)} ${ARROW[p.trend3]}${p.zeroNow ? ' ' + t('latestZero') : ''}` });
       const pDiff = Object.fromEntries(A.monthlyDiff(pm).map(x => [x.month, x.deltaPct]));
       blocks.push({ kind: 'chart', compact: true, mode: 'line', valueFmt: 'eur', labels: pMonths,
         series: [{ label: p.name, tone: 'ok', values: pMonths.map(m => pm[m]), diff: pMonths.map(m => pDiff[m] ?? null) }] });
@@ -6872,7 +7058,7 @@ async function loadConsumption() {
   } catch (err) {
     if (isStale()) return;
     console.error('[CSM] Consumption 로드 실패:', err);
-    body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">오류: ${escHtml(err.message)}</div>`;
+    body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">${escHtml(t('errorPrefix'))}: ${escHtml(localizeError(err.message))}</div>`;
   }
 }
 
@@ -6998,30 +7184,30 @@ function buildConsumptionSections(layout, trendByMetric, now = new Date()) {
         label: x.label, color: PALETTE[i % PALETTE.length], valueFmt: 'pct',
         values: allMonths.map(mo => (x.ent[mo] > 0 && x.used[mo] != null ? x.used[mo] / x.ent[mo] * 100 : null)),
       }));
-      series.push({ role: 'limit', label: '계약 100%', tone: 'warn', dashed: true, valueFmt: 'pct', values: allMonths.map(() => 100) });
+      series.push({ role: 'limit', label: t('limit100'), tone: 'warn', dashed: true, valueFmt: 'pct', values: allMonths.map(() => 100) });
       blocks.push({ kind: 'chart', mode: 'line', valueFmt: 'pct', showAxis: true, showLegend: true, labels: allMonths, series });
     }
     metrics.forEach(x => {
       if (!x.months.length) {
         if (x.snapshot) {
           const r = x.snapshot.lic > 0 && x.snapshot.used != null ? ` (${Math.round(x.snapshot.used / x.snapshot.lic * 100)}%)` : '';
-          const u = x.unlimited ? `사용 ${n0(x.snapshot.used)} (무제한)` : `${n0(x.snapshot.used)} / ${x.snapshot.lic > 0 ? n0(x.snapshot.lic) : '—'}${r}`;
-          blocks.push({ kind: 'text', metric: x.id, text: `${x.label} · ${u} · 스냅샷 기준(월별 추이 없음)` });
+          const u = x.unlimited ? tf('unlimitedUse', { u: n0(x.snapshot.used) }) : `${n0(x.snapshot.used)} / ${x.snapshot.lic > 0 ? n0(x.snapshot.lic) : '—'}${r}`;
+          blocks.push({ kind: 'text', metric: x.id, text: `${x.label} · ${u} · ${t('snapshotBasis')}` });
         } else {
-          blocks.push({ kind: 'text', metric: x.id, text: `${x.label} · 월별 추이 없음` });
+          blocks.push({ kind: 'text', metric: x.id, text: `${x.label} · ${t('noTrend')}` });
         }
         return;
       }
       let txt;
-      if (x.unlimited) txt = `${x.label} · 사용 ${n0(x.lastUsed)} (무제한)`;
+      if (x.unlimited) txt = `${x.label} · ${tf('unlimitedUse', { u: n0(x.lastUsed) })}`;
       else {
-        const entTxt = x.lastEnt > 0 ? n0(x.lastEnt) : '— (계약값 없음)';
+        const entTxt = x.lastEnt > 0 ? n0(x.lastEnt) : t('noEntitlement');
         txt = `${x.label} · ${n0(x.lastUsed)} / ${entTxt}${x.ratio != null ? ` (${Math.round(x.ratio)}%)` : ''} · MoM ${pct(x.mom)} ${ARROW[x.trend]}`;
-        if (x.provisional) txt += ` · ${x.last} 진행 중(확정 전)`;
-        else if (x.stale) txt += ` · ${x.last} 기준(이후 관측 없음)`;
-        else if (x.status === 'over') txt += ' · ⚠ 한도 초과';
-        else if (x.status === 'breach') txt += ` · 한도 도달 예상 ${x.breach.month}(${x.breach.monthsAway}개월 후${x.breach.lowConfidence ? ', 참고용' : ''})`;
-        else if (x.status === 'under') txt += ' · 저활용(<30%)';
+        if (x.provisional) txt += ` · ${tf('inProgressShort', { m: x.last })}`;
+        else if (x.stale) txt += ` · ${tf('staleShort', { m: x.last })}`;
+        else if (x.status === 'over') txt += ` · ${t('overFlag')}`;
+        else if (x.status === 'breach') txt += ` · ${tf('reachFlag', { m: x.breach.month, k: x.breach.monthsAway, ref: x.breach.lowConfidence ? t('refShort') : '' })}`;
+        else if (x.status === 'under') txt += ` · ${t('underFlag')}`;
       }
       blocks.push({ kind: 'text', metric: x.id, text: txt });
       if (x.hasAnyRatio) {
@@ -7032,10 +7218,19 @@ function buildConsumptionSections(layout, trendByMetric, now = new Date()) {
       }
     });
     const cnt = (st) => metrics.filter(x => x.status === st && !x.stale).length;
-    const risk = [['한도 초과', cnt('over')], ['도달 예상', cnt('breach')], ['저활용', cnt('under')]]
+    const risk = [[t('overLimit'), cnt('over')], [t('reachExpected'), cnt('breach')], [t('underused'), cnt('under')]]
       .filter(([, c]) => c > 0).map(([k, c]) => `${k} ${c}`);
-    const subtitle = `메트릭 ${metrics.length}개 · ${baseMonth || '—'} 기준${anyPartial ? ` (${curMonth} 진행 중 제외)` : ''}${risk.length ? ' · ' + risk.join(' · ') : ''}`;
-    return { title: `사용량 — ${sa}`, group: 'consumption', sa, subtitle, blocks };
+    const subtitle = `${tf('metricsN', { n: metrics.length })} · ${tf('basis', { m: baseMonth || '—' })}${anyPartial ? ' ' + tf('inProgressExcl', { m: curMonth }) : ''}${risk.length ? ' · ' + risk.join(' · ') : ''}`;
+    // AI Insight 입력(작업 B) — 화면과 같은 반올림, 위험 순.
+    const insight = { sa, baseMonth: baseMonth || null, currentMonthExcluded: anyPartial ? curMonth : null,
+      metrics: metrics.slice(0, 10).map(x => ({
+        name: x.label, lastMonth: x.last || null, used: x.lastUsed, entitled: x.lastEnt > 0 ? x.lastEnt : null,
+        usagePct: x.ratio != null ? Math.round(x.ratio) : null, momPct: x.mom != null ? Math.round(x.mom * 10) / 10 : null,
+        trend3: x.trend, status: x.stale ? 'stale' : x.status, unlimited: x.unlimited,
+        limitReachMonth: x.breach && x.breach.status === 'forecast' ? x.breach.month : null,
+        monthsToLimit: x.breach && x.breach.status === 'forecast' ? x.breach.monthsAway : null,
+        forecastLowConfidence: x.breach ? !!x.breach.lowConfidence : null })) };
+    return { title: `${t('usageTitle')} — ${sa}`, group: 'consumption', sa, subtitle, blocks, insight };
   });
 }
 
@@ -7080,12 +7275,14 @@ function renderConsumption() {
   });
   const layout = Object.values(bySa).sort((a, b) => a.sa.localeCompare(b.sa));
   const sections = buildConsumptionSections(layout, trendByMetric);
+  const consInsight = sections.map(x => x.insight).filter(Boolean);
 
   // Usage-based (BTP Credit, CPEA/BTPEA/PAYGO) 섹션 — subscription 섹션 뒤에 append. BTP 선택 시만.
   //   실패(ok:false)도 appendUsageBasedSection 이 creditFailHint 안내로 자체 처리(별도 diag 불필요).
   appendUsageBasedSection(sections, _consumptionAll.usageBased, activeSaNames);
 
   resetRootPanel('consumption', `${selectedAccountLabel()} — Consumption`, sections);
+  requestUsageInsight('consumption', 'consumptionTab', consInsight);
 }
 
 // € 포맷터 (천단위 콤마).

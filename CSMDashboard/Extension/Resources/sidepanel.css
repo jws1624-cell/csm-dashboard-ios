@@ -1445,3 +1445,9 @@ select {
   padding: 4px 8px;
 }
 .downtime-copy:hover { background: var(--badge-bg, #eef2ff); }
+
+/* cACV / Consumption AI Insight 카드 (작업 B) */
+.ai-usage-insight { margin: 8px 0 10px; padding: 10px 12px; border-radius: 6px; background: #f3f0ff; border: 1px solid #ddd3ff; font-size: 12px; line-height: 1.55; }
+.ai-usage-insight-title { font-weight: 600; color: #5b3cc4; margin-bottom: 4px; }
+.ai-usage-insight-body.muted { color: var(--text-muted); }
+.ai-usage-insight-src { margin-top: 6px; color: var(--text-muted); font-size: 11px; }
