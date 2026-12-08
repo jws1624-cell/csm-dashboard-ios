@@ -23,17 +23,19 @@ const COMPONENTS = {
 
 const DEFAULT_OWNERS = [
   { key: 'musig',    name: 'Musig Kim',     ids: ['1132804','50252316','1160926','7159632','1111210','1204702','1140223'] },
-  { key: 'lena',     name: 'Lena Kim',      ids: ['163611','1246058','12893127','1165964','1099120'] },
+  { key: 'lena',     name: 'Lena Kim',      ids: ['163611','1246058','12893127','1165964','1099120','50451167'] },
   { key: 'woosuk',   name: 'WooSuk Jung',   ids: ['163611','1219179','1099120','50031003','1234020','1204702','50503273','1225691'] },
   { key: 'minju',    name: 'Minju Kim',     ids: ['50252316','1233326','1132266','207184','1118974'] },
-  { key: 'jeongkyu', name: 'Jeongkyu Choi', ids: ['1132804','164813','1165964','1128327'] }
+  { key: 'jeongkyu', name: 'Jeongkyu Choi', ids: ['1132804','164813','1165964','1128327','1246058','50451167'] }
 ];
 // 🔢 DEFAULT_OWNERS 버전 — 담당자/고객 재배정으로 위 목록을 바꿀 때마다 +1 할 것.
 //   storage 에 저장된 ownersVersion 이 이 값보다 낮으면 mergeOwners 로 병합 마이그레이션 수행
 //   (시스템 추가/제거는 코드 기준 반영, 사용자가 UI로 추가한 고객은 유지). 🚨 목록 수정 시 bump 필수.
 //   v2(2026-12-07): Musig +KEB Hana(1140223), Jeongkyu 17753797(오기)→1128327(SK Telecom).
+//   v3(2026-12-08): Lena +Hyundai Autoever2(50451167), Jeongkyu +Hyundai Autoever(1246058)·Autoever2(50451167).
+//     (one360.md·relay/claude-scripts one360-owners.js 와 정합 — owners-sync.test.js 가 문서와 대조)
 //   🚨 ext(csm-dashboard-ext)의 DEFAULT_OWNERS/OWNERS_VERSION 과 일치시킬 것(크롬/사파리 동형).
-const OWNERS_VERSION = 2;
+const OWNERS_VERSION = 3;
 
 // 담당자 목록 버전 병합(순수). SSOT=코드(DEFAULT_OWNERS)지만 사용자 UI 커스텀은 보존.
 //   defaults        : 최신 코드 DEFAULT_OWNERS
