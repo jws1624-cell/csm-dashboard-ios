@@ -292,6 +292,39 @@ async function test(name, fn) { await fn(); pass++; console.log('  ✓', name); 
     assert.strictEqual(store._csmRedirectLease, undefined, '겹친 해제로 lease 제거');
     assert.strictEqual(a.S._heartbeatActive(), false, '겹친 해제만으로 하트비트 꺼짐');
   });
+  // 2026-12-08 본인 폰 실측: 메인 탭이 다른 SAP 앱의 XSUAA 도메인 정적 페이지(진행 신호 없음)에 있으면
+  //   과거엔 idp-inflight 로 보고 90초 동안 탭을 안 건드림 → "ITSM 으로 이동 자체가 안 됨". 이제 바로 이동.
+  await test('IdP 도메인 정적 페이지(진행 신호 없음)면 바로 ITSM 으로 리다이렉트 (실동작)', async () => {
+    const t0 = Date.now();
+    const updates = [];
+    const { S } = loadSession({
+      tabsQuery: async () => [{ id: 1, url: 'https://sapit-forme-prod.authentication.eu11.hana.ondemand.com/apple-touch-icon.png' }],
+      tabsUpdate: async (id, o) => { updates.push({ at: Date.now() - t0, url: o.url }); },
+    });
+    S.registerSystem({ key: 'tstuck', loginUrl: 'https://itsm.services.sap/', needsToken: false,
+      ssoDomainsRe: S.makeSsoDomainsRe(['itsm\\.services\\.sap']),
+      probe: async () => ({ state: updates.length && (Date.now() - t0 > 1500) ? 'valid' : 'invalid' }) });
+    const ok = await S.ensureSession('tstuck');
+    assert.strictEqual(ok, true);
+    assert.strictEqual(updates.length, 1, '리다이렉트 1회: ' + JSON.stringify(updates));
+    assert.ok(updates[0].at < 1000, '즉시(1초 안) 리다이렉트: ' + updates[0].at);
+    assert.strictEqual(updates[0].url, 'https://itsm.services.sap/');
+  });
+  await test('진행 신호 있는 주소에 멈춰 있으면 5초 뒤 1회 리다이렉트 (실동작, ~7초)', async () => {
+    const t0 = Date.now();
+    const updates = [];
+    const { S } = loadSession({
+      tabsQuery: async () => [{ id: 1, url: 'https://sapit-forme-prod.authentication.eu11.hana.ondemand.com/login' }],
+      tabsUpdate: async () => { updates.push(Date.now() - t0); },
+    });
+    S.registerSystem({ key: 'tinf', loginUrl: 'https://itsm.services.sap/', needsToken: false,
+      ssoDomainsRe: S.makeSsoDomainsRe(['itsm\\.services\\.sap']),
+      probe: async () => ({ state: updates.length && (Date.now() - t0 > updates[0] + 1000) ? 'valid' : 'invalid' }) });
+    const ok = await S.ensureSession('tinf');
+    assert.strictEqual(ok, true);
+    assert.strictEqual(updates.length, 1, '1회만: ' + JSON.stringify(updates));
+    assert.ok(updates[0] >= 4500 && updates[0] < 8000, '약 5초 뒤: ' + updates[0]);
+  });
   await test('pagehide 리스너 등록됨 (컨텍스트 소멸 시 lease 해제)', () => {
     const { listeners } = loadSession();
     assert.ok((listeners.pagehide || []).length >= 1, 'pagehide 리스너가 있어야');

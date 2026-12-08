@@ -2323,6 +2323,23 @@ function toastIfCacheAuthFail() {
   showToast('⚠️ 캐시 인증 실패 — 라이브 조회 중 (probe 점검 필요)', 'error', 2600);
 }
 
+// 🔧 2026-12-08: 세션 재연결 성공·"다시 시도" 시 "지금 보던 화면"을 다시 조회한다.
+//   과거엔 `_lastQuery ? doSearchOrCase(_lastQuery) : location.reload()` 라, 고객사 Cases 탭에서 SSO 를 마치면
+//   검색어가 없어 팝업 전체 새로고침 → init 이 초기 화면(담당자 목록)부터 그린 뒤에야 Cases 로 돌아왔다
+//   (검색어가 남아 있으면 엉뚱한 이전 검색 결과로 가기도 함). 우선순위: 보던 고객사(doSearch 가 마지막
+//   탭 복원) → 마지막 조회 대상 → 마지막 검색어 → 모두 없을 때만 새로고침.
+function retryCurrentView() {
+  if (_selectedAccount && _selectedAccount.crmId) {
+    doSearch([_selectedAccount.crmId], _selectedAccount.name || undefined);
+  } else if (_lastTargets && _lastTargets.length) {
+    doSearch(_lastTargets.map(t => t.crmId), _lastTargets.length === 1 ? _lastTargets[0].name : undefined);
+  } else if (_lastQuery) {
+    doSearchOrCase(_lastQuery);
+  } else {
+    location.reload();
+  }
+}
+
 function showError(msg, detail) {
   const el = document.getElementById('errorState');
 
@@ -2348,13 +2365,7 @@ function showError(msg, detail) {
     window.CSMSession.ensureSession(sys).then((success) => {
       if (success) {
         console.log('[CSM] ✅ 재연결 성공 - 자동 재시도');
-        setTimeout(() => {
-          if (_lastQuery) {
-            doSearchOrCase(_lastQuery);
-          } else {
-            location.reload();
-          }
-        }, 1000);
+        setTimeout(() => { retryCurrentView(); }, 1000);
       } else {
         console.error('[CSM] ❌ 재연결 실패');
         const host = sys === 'one360' ? 'one360.for.sap' : 'itsm.services.sap';
@@ -2378,11 +2389,7 @@ function showError(msg, detail) {
     const btn = document.getElementById('btnRetry');
     if (btn) {
       btn.onclick = () => {
-        if (_lastQuery) {
-          doSearchOrCase(_lastQuery);
-        } else {
-          location.reload();
-        }
+        retryCurrentView();
       };
     }
   }, 0);

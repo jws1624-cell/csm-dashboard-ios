@@ -74,7 +74,7 @@ t('두 skip 경로 모두 단일 루프 waitForIdpSession(90초 하나)로', /r 
 const loop = (SRC.match(/async function waitForIdpSession\([\s\S]*?\n  \}/) || [''])[0];
 t('루프: hardDeadline 하나(SESSION_TIMEOUT_MS), 유예 없음', /const hardDeadline = Date\.now\(\) \+ SESSION_TIMEOUT_MS/.test(loop) && !/IDP_WAIT_MS/.test(loop));
 t('루프: tabs.query 실패(url=null)면 판단 보류', /if \(url === null\) \{ settledSince = 0; continue; \}/.test(loop));
-t('루프: interactive/inflight 면 탭 안 건드리고 대기', /st === 'idp-interactive' \|\| st === 'idp-inflight'[\s\S]{0,200}continue;/.test(loop));
+t('루프: interactive/inflight 면 탭 안 건드리고 대기', /st === 'idp-interactive' \|\| \(st === 'idp-inflight' && !inflightStale\)[\s\S]{0,200}continue;/.test(loop));
 t('루프: IdP 벗어났고 lease 보유면 그 자리에서 재확보(acquireRedirect)', /if \(!holdsLease\) continue;[\s\S]{0,1500}acquireRedirect\(cfg,/.test(loop));
 t('경로형 오류(/selectaccount/error)도 idp-error(interactive 보다 먼저)', idpState('https://xxx.accounts.ondemand.com/ui/selectaccount/error') === 'idp-error');
 // skip 상태에서 짧은 IDP_WAIT_MS(15초) 로 바로 포기하지 않고, 탭 상태를 재확인하며 대기하는 함수가 있어야.
@@ -114,7 +114,18 @@ t('acquireRedirect 가 tabs.update 직전에 lease 확인(lease-lost)', /opts\.r
 const loop3 = (SRC.match(/async function waitForIdpSession\([\s\S]*?\n  \}/) || [''])[0];
 t('복구 횟수는 실제 redirected 일 때만 차감', /if \(r === 'redirected'\) \{[\s\S]{0,80}recoveryRedirects\+\+/.test(loop3) && !/recoveryRedirects\+\+;\s*const r = await acquireRedirect/.test(loop3));
 t('탭 상태 모름이면 settle 시계 리셋', /if \(url === null\) \{ settledSince = 0; continue; \}/.test(loop3));
-t('루프의 복구 리다이렉트도 마감·lease 를 acquireRedirect 안에서 확인', /acquireRedirect\(cfg, \{ deadline: hardDeadline, requireLease: true \}\)/.test(loop3));
+t('루프의 복구 리다이렉트도 마감·lease 를 acquireRedirect 안에서 확인', /acquireRedirect\(cfg, \{ deadline: hardDeadline, requireLease: true, allowInflight: inflightStale \}\)/.test(loop3));
+
+console.log('[9] 2026-12-08 본인 폰 실측 — IdP 도메인에 남아 있는 정적 페이지');
+const STUCK = 'https://sapit-forme-prod.authentication.eu11.hana.ondemand.com/apple-touch-icon.png';
+t('진행 신호 없는 IdP 도메인 페이지 → idp-other(진행 중 아님)', idpState(STUCK) === 'idp-other');
+t('idp-other 는 busy 아님(리다이렉트 허용)', S._isIdpBusy(STUCK) === false);
+t('XSUAA /oauth/authorize 는 여전히 inflight', idpState('https://sapit-forme-prod.authentication.eu11.hana.ondemand.com/oauth/authorize?client_id=x') === 'idp-inflight');
+t('XSUAA /login/callback 은 inflight', idpState('https://sapit-forme-prod.authentication.eu11.hana.ondemand.com/login/callback/sap.custom?code=1') === 'idp-inflight');
+t('IAS saml2/idp/sso 는 inflight', idpState('https://xxx.accounts.ondemand.com/saml2/idp/sso') === 'idp-inflight');
+const loop4 = (SRC.match(/async function waitForIdpSession\([\s\S]*?\n  \}/) || [''])[0];
+t('같은 inflight 주소에 INFLIGHT_STALE_MS 머물면 멈춘 것으로 보고 복구', /INFLIGHT_STALE_MS = 5000/.test(SRC) && /sameUrlSince/.test(loop4) && /INFLIGHT_STALE_MS/.test(loop4));
+t('계정 선택(interactive)은 stale 규칙 적용 안 함(사람 대기)', /st === 'idp-inflight' && sameUrl/.test(loop4) || /inflightStale/.test(loop4));
 
 console.log(`\n결과: ${pass} pass, ${fail} fail`);
 process.exit(fail ? 1 : 0);

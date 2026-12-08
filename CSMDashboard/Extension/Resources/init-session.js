@@ -37,7 +37,13 @@
   //   경로형을 빼먹으면 /ui/selectaccount/error 가 interactive 로 잡혀 90초 헛대기(Codex 재검증).
   const IDP_TERMINAL_ERROR_RE = /([?&](error|error_description|error_code)=|oauth_error|login_error|\/error\b|\/errors?\/|saml2\/error)/i;
   // 진행 중 OAuth의 신뢰 신호(authorization code 교환 단계). 이게 있으면 확실히 "진행 중".
-  const IDP_INFLIGHT_RE = /(\/oauth\/authorize|\/saml2\/idp\/sso|\/authorize\b|\/login\b|code=|SAMLRequest=)/i;
+  // 🔧 2026-12-08(본인 폰 실측): 이 신호가 "있을 때만" 진행 중으로 본다. 과거엔 IdP 도메인이면 무조건 진행 중
+  //   (idpState 기본값)이라, 다른 SAP 앱의 XSUAA 도메인 정적 페이지(sapit-forme-prod.authentication…/apple-touch-icon…)
+  //   가 탭에 남아 있으면 90초 동안 ITSM 으로 이동하지 않았다. 신호 없는 IdP 페이지는 'idp-other' → 바로 이동.
+  const IDP_INFLIGHT_RE = /(\/oauth\/(authorize|token)\b|\/saml2?\/|\/sso\b|\/authorize\b|\/login\b|\/callback\b|\/mfa\b|\/otp\b|\/tfa\b|[?&]code=|SAMLRequest=|SAMLResponse=|RelayState=)/i;
+  // 진행 신호가 있어도 같은 주소에 이 시간 넘게 머물면 멈춘 것으로 본다(실제 교환은 1~3초 안에 주소가 바뀜).
+  //   계정 선택(idp-interactive)은 사람 대기라 적용하지 않는다. 사용자 요청으로 15초→5초.
+  const INFLIGHT_STALE_MS = 5000;
   // 🔧 2026-12-08: "사람이 조작 중"인 IdP 화면(계정 선택·동의·아이디 입력). 계정이 여럿이면 SAP ID
   //   Service/IAS 가 계정 선택을 띄우는데, 과거엔 이를 idp-inflight 로 묶어 15초만 기다리다 포기했다
   //   (사람이 고르는 시간보다 짧음). 이 상태는 자동 바운스가 아니라 사람 입력 대기이므로 길게 기다려야.
@@ -66,7 +72,8 @@
     if (!url || !IDP_RE.test(url)) return 'not-idp';
     if (isTerminalIdpError(url)) return 'idp-error';             // 종료된 오류(interactive 신호와 공존 가능) → 먼저 판정, redirect 복구
     if (IDP_INTERACTIVE_RE.test(url)) return 'idp-interactive'; // 계정선택/동의/아이디입력 — 사람 대기
-    return 'idp-inflight';                                        // 진행 중(authorize/sso/login 등) → redirect 금지
+    if (IDP_INFLIGHT_RE.test(url)) return 'idp-inflight';         // 진행 신호 있음(authorize/sso/login 등) → redirect 금지
+    return 'idp-other';                                           // IdP 도메인이지만 진행 신호 없음(정적/잔존 페이지) → redirect 허용
   }
   // IdP 에 머무는 상태(진행 중 or 사람 조작) — 둘 다 "활성 탭을 다시 건드리면 안 됨".
   function isIdpBusy(url) { const st = idpState(url); return st === 'idp-inflight' || st === 'idp-interactive'; }
@@ -416,6 +423,7 @@
   // 반환: 'redirected'(실제 redirect함) | 'skip-idp'(OAuth 진행중이라 생략) | 'no-redirect'(탭없음/실패).
   // 이 구분이 중요한 이유: redirect를 실제로 걸지 않았으면 폴링해도 새 쿠키가 들어올 길이 없어
   // 90초 폴링은 sys_user(401)만 난사하는 헛짓이 된다. 호출부(ensureSession)가 이에 맞춰 폴링을 조절.
+  // opts.allowInflight: 활성 탭이 진행 주소에 INFLIGHT_STALE_MS 이상 멈춰 있어 호출부가 "멈춤"으로 판정 → inflight 라도 이동
   // opts.deadline: 이 시각이 지났으면 내비게이션하지 않음(Codex 4차: 느린 tabs.query 후 마감 넘긴 리다이렉트 금지)
   // opts.requireLease: tabs.update 직전에 lease 가 아직 내 것인지 확인. 잃었으면 'lease-lost'
   //   (Codex 4차 HIGH: 확인과 update 사이 tabs.query 동안 인계당해도 리다이렉트되던 문제).
@@ -445,7 +453,12 @@
       report(cfg.key, 'account-select');
       return 'skip-idp-interactive';
     }
-    if (_idp === 'idp-inflight') {
+    if (_idp === 'idp-other') {
+      console.log('[CSMSession] ' + cfg.key + ': 활성 탭이 IdP 도메인이지만 진행 신호 없음(잔존 페이지) - redirect 진행', (tab.url || '').slice(0, 70));
+    }
+    if (_idp === 'idp-inflight' && opts.allowInflight) {
+      console.log('[CSMSession] ' + cfg.key + ': 활성 탭이 같은 진행 주소에 멈춰 있음 - redirect 진행', (tab.url || '').slice(0, 70));
+    } else if (_idp === 'idp-inflight') {
       console.log('[CSMSession] ' + cfg.key + ': 활성 탭이 IdP(OAuth 진행 중) - redirect 생략, 짧게 대기', (tab.url || '').slice(0, 70));
       report(cfg.key, 'skip-idp');
       return 'skip-idp';
@@ -481,6 +494,7 @@
       const tick = async () => {
         let res;
         try { res = await cfg.probe(cfg); } catch (_) { res = { state: 'invalid' }; }
+        console.log('[CSMSession][DIAG] ' + cfg.key + ' pollUntilValid tick: ' + (res && res.state) + ' left=' + Math.round((deadline - Date.now()) / 1000) + 's');
         if (res.state === 'valid') return resolve(true);
         if (Date.now() >= deadline) return resolve(false);
         setTimeout(tick, POLL_INTERVAL_MS);
@@ -505,6 +519,7 @@
     const hardDeadline = Date.now() + SESSION_TIMEOUT_MS;
     let recoveryRedirects = 0;
     let settledSince = 0; // 탭이 IdP 밖(서비스)에 연속으로 머문 시작 시각
+    let lastUrl = null, sameUrlSince = 0; // 같은 주소에 머문 시작 시각(진행 주소 정체 감지)
     while (Date.now() < hardDeadline) {
       await _sleep(POLL_INTERVAL_MS);
       let res; try { res = await cfg.probe(cfg); } catch (_) { res = { state: 'invalid' }; }
@@ -513,9 +528,14 @@
       let url = null; // null = tabs.query 실패(모름)
       try { const tabs = await browserAPI.tabs.query({ active: true, currentWindow: true }); url = (tabs && tabs[0] && tabs[0].url) || ''; }
       catch (_) { url = null; }
+      if (url === null) console.log('[CSMSession][DIAG] ' + key + ' waitForIdp tick: tabs.query 실패(모름)');
       if (url === null) { settledSince = 0; continue; } // 모름 → 판단 보류 + 연속 settle 무효(Codex 4차)
       const st = idpState(url);
-      if (st === 'idp-interactive' || st === 'idp-inflight') {
+      const sameUrl = url === lastUrl;
+      if (!sameUrl) { lastUrl = url; sameUrlSince = Date.now(); }
+      const inflightStale = st === 'idp-inflight' && sameUrl && (Date.now() - sameUrlSince >= INFLIGHT_STALE_MS);
+      console.log('[CSMSession][DIAG] ' + key + ' waitForIdp tick: st=' + st + ' holdsLease=' + holdsLease + ' redirects=' + recoveryRedirects + ' left=' + Math.round((hardDeadline - Date.now()) / 1000) + 's url=' + url.slice(0, 70));
+      if (st === 'idp-interactive' || (st === 'idp-inflight' && !inflightStale)) {
         settledSince = 0;                         // 아직 IdP → 콜백 대기 시계 리셋
         if (st === 'idp-interactive') report(key, 'account-select');
         continue;
@@ -523,13 +543,13 @@
       // 여기 = IdP 밖(서비스/탭없음) 또는 종료 오류. 세션은 아직 invalid.
       if (!holdsLease) continue;                         // 다른 인스턴스 주도 → 공유 쿠키로 곧 valid 될 수 있어 프로브만
       if (recoveryRedirects >= MAX_RECOVERY_REDIRECTS) continue; // 이미 한 번 걸었음 → 프로브만
-      if (st !== 'idp-error') {
+      if (st !== 'idp-error' && !inflightStale) {   // 종료 오류·멈춘 진행 주소는 콜백이 아니므로 settle 없이 복구
         if (!settledSince) settledSince = Date.now();
         if (Date.now() - settledSince < SETTLE_MS) continue;   // 콜백이 끝날 시간을 준다
       }
       if (Date.now() >= hardDeadline) break;                   // 남은 시간 재확인(마지막 순간 리다이렉트 금지)
       // 마감·lease 최종 확인은 acquireRedirect 안, tabs.update 바로 앞에서 한다(그 사이 tabs.query 가 끼므로).
-      const r = await acquireRedirect(cfg, { deadline: hardDeadline, requireLease: true });
+      const r = await acquireRedirect(cfg, { deadline: hardDeadline, requireLease: true, allowInflight: inflightStale });
       if (r === 'redirected') {
         recoveryRedirects++;                                   // 실제로 건 경우만 기회 차감(Codex 4차)
         report(key, 'waiting');
@@ -567,7 +587,7 @@
     // 1.5) 이미 확보(redirect+폴링)가 진행 중이면 중복 프로브 없이 그 결과를 기다린다.
     //      확장 로드 시 itsmFetch가 동시 10여 개 들어오면 각자 probe(401)를 찍어 콘솔이
     //      401로 도배되던 문제의 핵심 — 진행 중이면 다시 확인하지 말고 수렴시킨다.
-    if (cfg._ssoPromise) return cfg._ssoPromise;
+    if (cfg._ssoPromise) { console.log('[CSMSession][DIAG] ' + key + ' 진행 중인 확보에 합류(새로 시도 안 함)'); return cfg._ssoPromise; }
     // 2) 경량 프로브로 현 상태 판정. 동시 진입은 _probePromise로 묶어 probe도 1회만.
     report(key, 'probing');
     let res;
@@ -617,6 +637,10 @@
             // 상대가 lease 를 놓았으면(해제/만료) 내가 이어받아 redirect.
             let got = false;
             try { got = await acquireRedirectLease(); } catch (_) { got = false; }
+            try {
+              const cur = (await _storageGet(REDIRECT_LEASE_KEY))[REDIRECT_LEASE_KEY];
+              console.log('[CSMSession][DIAG] ' + key + ' lease대기 tick: got=' + got + ' 보유자=' + (cur ? (cur.owner === _instanceId ? '나' : cur.owner) : '없음') + ' 갱신경과=' + (cur ? Math.round((Date.now() - cur.ts) / 1000) + 's' : '-') + ' left=' + Math.round((deadline - Date.now()) / 1000) + 's');
+            } catch (_) {}
             if (got) {
               try {
                 const r2 = await acquireRedirect(cfg, { requireLease: true });
