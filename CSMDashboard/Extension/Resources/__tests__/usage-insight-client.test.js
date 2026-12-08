@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const sp = fs.readFileSync(path.join(__dirname, '..', 'sidepanel.js'), 'utf8');
 const A = require('../cacv-analytics.js');
+require('./test-i18n-prelude'); // 공유 모듈 전역 등록
 function body(name) {
   const m = sp.match(new RegExp(`(?:async )?function ${name}\\([\\s\\S]*?\\n\\}`));
   assert.ok(m, `${name} 본문을 찾지 못함`);
@@ -49,6 +50,7 @@ const B = new Function('CacvAnalytics', `${consts}\n${body('cacvInsightInput')}\
     Object.defineProperty(el, 'innerHTML', { get() { return this._html; }, set(v) { this._html = v; if (v.includes('ai-usage-insight-body')) this._bodyEl = mkEl(); } });
     el.querySelector = (sel) => (sel === '.ai-usage-insight-body' ? el._bodyEl : sel === '.overview-section-body' ? el._section : null);
     el.prepend = (c) => el.children.unshift(c);
+    el.appendChild = (c) => { el.children.push(c); return c; };
     return el;
   };
   const run = async (fetchImpl, summaries = [{ sa: 'S', lastMonth: '2026-10' }]) => {
@@ -58,6 +60,7 @@ const B = new Function('CacvAnalytics', `${consts}\n${body('cacvInsightInput')}\
       let _selectedAccount = { crmId: '1' }, _accountDetailTab = 'cacv', _uiLang = ctx.lang || 'ko';
       ${i18nPrelude(sp)}
       const _usageInsightPending = new Map();
+      const makeCopyButton = () => ctx.mkEl(); const _viewStack = []; const EmailCopy = {};
       const document = { getElementById: () => ctx.tab, createElement: () => ctx.mkEl() };
       const escHtml = (s) => String(s); const selectedAccountLabel = () => 'X';
       const getUsageInsightUrl = () => 'https://x/api/ai/usage-insight';

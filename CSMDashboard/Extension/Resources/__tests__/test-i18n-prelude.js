@@ -1,4 +1,11 @@
 'use strict';
+// 공유 모듈(usage-insight-input.js)을 전역으로 — sidepanel 의 래퍼 함수(aggregateCacvBySa 등)를 new Function 안에서 실행 가능하게.
+{
+  const fs = require('fs'), path = require('path');
+  const cands = [path.join(__dirname, 'sidepanel', 'usage-insight-input.js'), path.join(__dirname, '..', 'usage-insight-input.js')];
+  const f = cands.find(x => fs.existsSync(x));
+  if (f) global.UsageInsightInput = require(f);
+}
 // test-i18n-prelude.js — 함수 추출 테스트용 i18n 전주부: sidepanel.js 의 STRINGS(+STRINGS_X 병합)·t·tf·localizeError 를
 //   그대로 꺼내 new Function 안에 넣는다(실제 문구로 검증). withLang 이 주어지면 _uiLang 도 선언.
 function i18nPrelude(src, withLang) {

@@ -27,8 +27,9 @@
 
 <!-- ── 필터바 ────────────────────────────── -->
 <div class="filterbar">
-  <input id="accountInput" type="text" data-i18n-placeholder="searchPlaceholder" placeholder="고객사 / 케이스 번호 검색…" autocomplete="off">
-  <div class="filter-row">
+  <!-- 2026-12-08: 검색창·기간·조회를 한 줄로. 필터는 value(키/인덱스)로 동작 — 라벨 번역과 무관 -->
+  <div class="filter-row search-row">
+    <input id="accountInput" type="text" data-i18n-placeholder="searchPlaceholder" placeholder="고객사 / 케이스 번호 검색…" autocomplete="off">
     <select id="periodSelect">
       <option value="30" data-i18n="period1m">1개월</option>
       <option value="90" selected data-i18n="period3m">3개월</option>
@@ -50,6 +51,10 @@
     <label class="chk-label"><input type="checkbox" class="comp-chk" value="BDC" checked><span>BDC</span></label>
     <label class="chk-label"><input type="checkbox" class="comp-chk" value="BTP" checked><span>BTP</span></label>
     <label class="chk-label"><input type="checkbox" class="comp-chk" value="OTHER"><span>Other</span></label>
+    <span class="filter-sep"></span>
+    <span class="filter-label">Contract:</span>
+    <label class="chk-label"><input type="checkbox" class="pcf-chk" value="Current" checked><span>Current</span></label>
+    <label class="chk-label"><input type="checkbox" class="pcf-chk" value="Future"><span>Future</span></label>
   </div>
 </div>
 
@@ -420,6 +425,8 @@
 <script src="ai360-payload.js"></script>
 <script src="mcc-core.js"></script>
 <script src="cacv-analytics.js"></script>
+<script src="usage-insight-input.js"></script>
+<script src="email-copy.js"></script>
 <script src="sidepanel.js"></script>
 </body>
 </html>

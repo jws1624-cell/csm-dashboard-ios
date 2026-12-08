@@ -1451,3 +1451,17 @@ select {
 .ai-usage-insight-title { font-weight: 600; color: #5b3cc4; margin-bottom: 4px; }
 .ai-usage-insight-body.muted { color: var(--text-muted); }
 .ai-usage-insight-src { margin-top: 6px; color: var(--text-muted); font-size: 11px; }
+
+/* 검색창 + 기간 + 조회 한 줄 (2026-12-08) */
+.filter-row.search-row { flex-wrap: nowrap; margin-bottom: 6px; }
+.filterbar .search-row input[type=text] { flex: 1 1 auto; min-width: 0; width: auto; margin-bottom: 0; }
+.search-row select, .search-row .btn-primary { flex: 0 0 auto; }
+.search-row .result-count { flex: 0 1 auto; min-width: 0; max-width: 35%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* 실패 고객명이 길어도 검색창을 밀지 않게(Codex) */
+.filter-sep { display: inline-block; width: 1px; height: 14px; background: var(--border); margin: 0 4px; }
+
+/* 메일 붙여넣기용 복사 버튼 (2026-12-08) */
+.has-copy-btn { position: relative; }
+.copy-section-btn { position: absolute; top: 8px; right: 8px; z-index: 2; border: none; background: transparent; color: var(--text-muted);
+  cursor: pointer; padding: 3px; border-radius: 4px; line-height: 0; opacity: .7; }
+.copy-section-btn:hover { opacity: 1; background: rgba(0,0,0,.06); color: var(--brand); }
+.one360-section.has-copy-btn .one360-section-title { padding-right: 26px; }

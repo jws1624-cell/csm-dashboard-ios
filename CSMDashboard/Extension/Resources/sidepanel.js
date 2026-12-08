@@ -531,11 +531,15 @@ const STRINGS = {
 };
 
 let _uiLang = 'ko';
+let _uiLangUserSet = false; // 사용자가 설정에서 언어를 직접 바꿨으면 늦게 도착한 저장소 콜백이 덮어쓰지 않게(Codex MEDIUM)
 
 // ── 2026-12-08 추가 문구(cACV/Consumption 시각화·AI Insight·조회 상한) — 언어 설정 따라감 ──────────
 //   {var} 자리표시는 tf(key, {var}) 로 채운다. 기존 STRINGS 에 병합.
 const STRINGS_X = {
   ko: {
+    countN: '{n}건', filterLabel: '필터', filterClear: '필터 해제',
+    searchError: '검색 오류', cacheAuthFailToast: '⚠️ 캐시 인증 실패 — 라이브 조회 중 (probe 점검 필요)',
+    copyForMail: '복사 (메일 본문에 서식 그대로 붙여넣기)', copiedForMail: '복사했습니다 — 메일 본문에 붙여넣으세요', copyFailed: '복사 실패',
     usageTitle: '사용량',
     cacvSaTotal: 'SA 합계', cacvNextForecast: '다음달 예측', cacvObsRef: '관측 {n}개월 — 예측은 참고용',
     cacvUnclear: '추세 불명확(R² {r2}) — 예측은 참고용', trend3m: '3개월', unused: '미사용', lastObserved: '최근 관측 {m}',
@@ -557,6 +561,9 @@ const STRINGS_X = {
     errOne360Login: 'ONE360 로그인 필요 — one360.for.sap 에 SSO 로그인 후 다시 시도하세요.', errorPrefix: '오류',
   },
   en: {
+    countN: '{n}', filterLabel: 'Filter', filterClear: 'Clear filter',
+    searchError: 'Search error', cacheAuthFailToast: '⚠️ Cache auth failed — querying live (check probe)',
+    copyForMail: 'Copy (paste into email with formatting)', copiedForMail: 'Copied — paste into your email', copyFailed: 'Copy failed',
     usageTitle: 'Consumption',
     cacvSaTotal: 'SA total', cacvNextForecast: 'Next-month forecast', cacvObsRef: '{n} months observed — forecast for reference only',
     cacvUnclear: 'Unclear trend (R² {r2}) — forecast for reference only', trend3m: '3-mo', unused: 'unused', lastObserved: 'last observed {m}',
@@ -578,6 +585,9 @@ const STRINGS_X = {
     errOne360Login: 'ONE360 login required — sign in to one360.for.sap via SSO and retry.', errorPrefix: 'Error',
   },
   ja: {
+    countN: '{n}件', filterLabel: 'フィルター', filterClear: 'フィルター解除',
+    searchError: '検索エラー', cacheAuthFailToast: '⚠️ キャッシュ認証失敗 — ライブ照会中(probe確認が必要)',
+    copyForMail: 'コピー(メール本文に書式ごと貼り付け)', copiedForMail: 'コピーしました — メール本文に貼り付けてください', copyFailed: 'コピー失敗',
     usageTitle: '使用量',
     cacvSaTotal: 'SA合計', cacvNextForecast: '翌月予測', cacvObsRef: '観測{n}か月 — 予測は参考値',
     cacvUnclear: 'トレンド不明確(R² {r2}) — 予測は参考値', trend3m: '3か月', unused: '未使用', lastObserved: '最終観測 {m}',
@@ -599,6 +609,9 @@ const STRINGS_X = {
     errOne360Login: 'ONE360 ログインが必要 — one360.for.sap に SSO ログイン後に再試行してください。', errorPrefix: 'エラー',
   },
   zh: {
+    countN: '{n}条', filterLabel: '筛选', filterClear: '清除筛选',
+    searchError: '搜索错误', cacheAuthFailToast: '⚠️ 缓存认证失败 — 正在实时查询(需检查probe)',
+    copyForMail: '复制(带格式粘贴到邮件正文)', copiedForMail: '已复制 — 请粘贴到邮件正文', copyFailed: '复制失败',
     usageTitle: '使用量',
     cacvSaTotal: 'SA 合计', cacvNextForecast: '下月预测', cacvObsRef: '观测{n}个月 — 预测仅供参考',
     cacvUnclear: '趋势不明确(R² {r2}) — 预测仅供参考', trend3m: '3个月', unused: '未使用', lastObserved: '最近观测 {m}',
@@ -639,7 +652,14 @@ function localizeError(msg) {
 
 function applyI18n() {
   document.querySelectorAll('[data-i18n]').forEach(el => {
-    el.textContent = t(el.dataset.i18n);
+    // 🔧 Codex LOW: 자식 요소(예: 알림 배지 notifBadge)가 있으면 textContent 통째 교체 금지 — 첫 텍스트 노드만 바꾼다.
+    if (el.children && el.children.length) {
+      const tn = [...el.childNodes].find(n => n.nodeType === 3 && n.textContent.trim());
+      if (tn) tn.textContent = t(el.dataset.i18n) + ' ';
+      else el.insertBefore(document.createTextNode(t(el.dataset.i18n) + ' '), el.firstChild);
+    } else {
+      el.textContent = t(el.dataset.i18n);
+    }
   });
   document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
     el.placeholder = t(el.dataset.i18nPlaceholder);
@@ -2117,7 +2137,7 @@ async function searchCaseDirectly(q) {
       const titleEl = document.getElementById('hdrTitle');
       if (titleEl) titleEl.textContent = input;
       await renderCaseList(cases, _myGen);
-      document.getElementById('resultCount').textContent = `${cases.length}건`;
+      document.getElementById('resultCount').textContent = tf('countN', { n: cases.length });
     } catch (e) {
       showError(t('caseFetchFailed'), e.message);
     }
@@ -2170,7 +2190,7 @@ async function searchCaseDirectly(q) {
     const titleEl = document.getElementById('hdrTitle');
     if (titleEl) titleEl.textContent = input;
     await renderCaseList(cases, _myGen);
-    document.getElementById('resultCount').textContent = `${cases.length}건`;
+    document.getElementById('resultCount').textContent = tf('countN', { n: cases.length });
   } catch (e) {
     showError(t('caseFetchFailed'), e.message);
   }
@@ -2389,7 +2409,16 @@ async function applyComponentFilter(gen) {
   const want = { bdc: compKeys.includes('BDC'), btp: compKeys.includes('BTP'), other: compKeys.includes('OTHER') };
   const allComps = compKeys.length === 0 || (want.bdc && want.btp && want.other);
   let filtered = _rawCases;
-  if (stateLabels.length) filtered = filtered.filter(c => stateLabels.includes(c.state));
+  // 🔧 Codex MEDIUM: 상태는 코드(state_code)로 비교 — 서버 표시 텍스트(언어·대소문자 따라 다름)에 의존하지 않는다.
+  //   state_code 가 없는 옛 행만 라벨(대소문자 무시) 폴백.
+  const stateLower = stateLabels.map(x => x.toLowerCase());
+  //   🚨 2026-12-08 회귀 수정: 케이스 조회는 sysparm_display_value=true 라 state_code 에 코드('2')가 아니라 라벨
+  //   ('In Progress')이 들어온다 → 코드 비교로 전부 탈락(케이스 0건). state_code 가 "숫자 코드"일 때만 코드 비교.
+  if (stateCodes.length) filtered = filtered.filter(c => {
+    const code = String(c.state_code == null ? '' : c.state_code).trim();
+    if (/^\d+$/.test(code)) return stateCodes.includes(code);
+    return stateLower.includes(String(c.state || code).toLowerCase());
+  });
   if (!allComps) {
     filtered = filtered.filter(c => {
       const comp = c.u_app_component || '';
@@ -2401,7 +2430,7 @@ async function applyComponentFilter(gen) {
   }
   currentCases = filtered;
   if (!document.getElementById('resultCount').textContent.startsWith('⚠️')) {
-    document.getElementById('resultCount').textContent = `${filtered.length}건`;
+    document.getElementById('resultCount').textContent = tf('countN', { n: filtered.length });
   }
   if (!myEmail) await loadMyUser().catch(() => {});
   // 🚨 P1-2: await 뒤 세대 검증 + renderCaseList 에 세대 전달(늦은 렌더가 현재 화면 못 덮게).
@@ -2463,7 +2492,7 @@ function toastIfCacheAuthFail() {
   const now = Date.now();
   if (now - _authFailToastAt < 2000) return;
   _authFailToastAt = now;
-  showToast('⚠️ 캐시 인증 실패 — 라이브 조회 중 (probe 점검 필요)', 'error', 2600);
+  showToast(t('cacheAuthFailToast'), 'error', 2600);
 }
 
 // 🔧 2026-12-08: 세션 재연결 성공·"다시 시도" 시 "지금 보던 화면"을 다시 조회한다.
@@ -2522,7 +2551,7 @@ function showError(msg, detail) {
 
   // 일반 에러 표시
   el.innerHTML = `<div class="error-title">⚠️ ${escHtml(msg)}</div>`
-    + (detail ? `<pre class="error-detail">${escHtml(detail)}</pre>` : '')
+    + (detail ? `<pre class="error-detail">${escHtml(String(detail).split('\n').map(localizeError).join('\n'))}</pre>` : '')
     + `<button class="btn-ghost btn-sm" id="btnRetry" style="margin-top:8px">${t('retry')}</button>`;
   showView('error');
   console.error('[CSM]', msg, detail || '');
@@ -3719,6 +3748,24 @@ async function handleAccountInput(e) {
 
 // ── 초기화 ────────────────────────────────────────────────────────────
 async function init() {
+  // 🔧 2026-12-08: 언어를 init 맨 앞에서 적용 — 뒤쪽 await/예외와 무관하게 상단 검색창·필터·탭 라벨이 현재 언어로
+  //   (iOS 에서 언어 적용이 init 후반이라 중국어 설정인데 상단이 한국어로 남던 문제).
+  await new Promise(res => {
+    setTimeout(res, 1500); // 저장소 콜백이 안 와도 init 은 계속(최대 1.5초)
+    try {
+      browserAPI.storage.local.get('uiLang', (st) => {
+        try {
+          if (!_uiLangUserSet) {
+            _uiLang = (st && st.uiLang) || detectBrowserLang();
+            const sel = document.getElementById('uiLangSelect');
+            if (sel) sel.value = _uiLang;
+            applyI18n();
+          }
+        } catch (_) {}
+        res();
+      });
+    } catch (_) { res(); }
+  });
   // ── 팀 설정 로드 (owners, aiBase, one360CacheToken) ────────────────
   await new Promise(resolve => {
     browserAPI.storage.local.get(['owners', 'aiBase', 'one360CacheToken', 'ownersVersion', 'ownersSystemIds'], (st) => {
@@ -3785,6 +3832,7 @@ async function init() {
 
   // ── UI 언어 초기화 ────────────────────────────────────────────────
   browserAPI.storage.local.get('uiLang', ({ uiLang }) => {
+    if (_uiLangUserSet) return; // 사용자가 이미 바꿨으면 유지
     _uiLang = uiLang || detectBrowserLang();
     document.getElementById('uiLangSelect').value = _uiLang;
     applyI18n();
@@ -3792,6 +3840,13 @@ async function init() {
   // UI 언어 변경 → AI 캐시 무효화 후 재실행
   document.getElementById('uiLangSelect').addEventListener('change', () => {
     _uiLang = document.getElementById('uiLangSelect').value;
+    _uiLangUserSet = true;
+    // 🔧 Codex MEDIUM: 보고 있는 cACV/Consumption 을 새 언어로 다시 그린다(차트 문구 + AI Insight 새 언어로 재요청).
+    //   과거엔 진행 중 Insight 가 언어 가드로 버려져 "생성 중…" 에 멈췄다.
+    try {
+      if (_selectedAccount && _accountDetailTab === 'cacv' && _cacvAll) renderCACV();
+      else if (_selectedAccount && _accountDetailTab === 'consumption' && _consumptionAll) renderConsumption();
+    } catch (_) {}
     browserAPI.storage.local.set({ uiLang: _uiLang });
     applyI18n();
     if (selectedCase && _lastAiLang !== _uiLang) {
@@ -4025,6 +4080,12 @@ async function init() {
   });
 
   // component 필터 변경 → 클라이언트 재필터 (서버 재조회 없음) + ONE360 탭 재로드
+  // Current/Future 토글: Contract 전용(크롬과 동일) — Contract 탭일 때만 캐시 기반 재필터.
+  document.querySelectorAll('.pcf-chk').forEach(chk => {
+    chk.addEventListener('change', () => {
+      if (_accountDetailTab === 'contract' && _selectedAccount && _contractAll) renderContract();
+    });
+  });
   document.querySelectorAll('.comp-chk').forEach(chk => {
     chk.addEventListener('change', () => {
       // BDC/BTP/Other 3개 독립 토글. 상호배제 없음(전부 체크=전체).
@@ -5668,6 +5729,58 @@ function renderCurrentPanel() {
 /**
  * Render a single section
  */
+// ── 메일 붙여넣기용 복사 (2026-12-08) ─────────────────────────────────────────
+//   EmailCopy(email-copy.js)가 화면 데이터로 인라인 스타일 HTML 생성, 차트는 canvas → PNG data URI.
+//   클립보드엔 text/html + text/plain 동시 기록 → 메일 본문엔 서식 그대로, 텍스트 편집기엔 일반 텍스트.
+function chartImgOf(block) {
+  try { return block && block._canvas ? block._canvas.toDataURL('image/png') : null; } catch (_) { return null; }
+}
+async function copyRichToClipboard(html) {
+  const plain = EmailCopy.htmlToPlain(html);
+  // 🔧 Codex MEDIUM: 사용자 제스처 안에서 "동기" 복사를 먼저(execCommand — Safari 는 await 뒤 제스처가 만료돼
+  //   비동기 실패 후 폴백도 실패할 수 있다). 실패할 때만 비동기 Clipboard API.
+  try {
+    const d = document.createElement('div');
+    d.contentEditable = 'true';
+    d.style.cssText = 'position:fixed;left:-9999px;top:0;';
+    d.innerHTML = html;
+    document.body.appendChild(d);
+    const range = document.createRange(); range.selectNodeContents(d);
+    const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    const ok = document.execCommand('copy');
+    sel.removeAllRanges(); d.remove();
+    if (ok) return true;
+  } catch (_) { /* 아래 비동기 API 로 */ }
+  try {
+    if (navigator.clipboard && typeof ClipboardItem !== 'undefined') {
+      await navigator.clipboard.write([new ClipboardItem({
+        'text/html': new Blob([html], { type: 'text/html' }),
+        'text/plain': new Blob([plain], { type: 'text/plain' }),
+      })]);
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+const COPY_ICON_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V2zm2-1a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V2a1 1 0 0 0-1-1H6zM2 5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-1h1v1a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h1v1H2z"/></svg>';
+// buildHtml: 클릭 시점에 HTML 생성(그 순간 차트 canvas 를 캡처).
+function makeCopyButton(buildHtml) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'copy-section-btn';
+  btn.title = t('copyForMail');
+  btn.innerHTML = COPY_ICON_SVG;
+  btn.addEventListener('click', async (e) => {
+    e.stopPropagation(); e.preventDefault();
+    let html = '';
+    try { html = buildHtml(); } catch (err) { console.warn('[CSM] 복사 HTML 생성 실패:', err); }
+    const ok = !!html && await copyRichToClipboard(html);
+    showToast(ok ? t('copiedForMail') : t('copyFailed'), ok ? 'info' : 'error', 1800);
+  });
+  return btn;
+}
+const COPY_SKIP_TEXT = /클릭하여|click to|クリック|点击/i; // 화면 전용 안내 문구는 메일에서 제외
+
 function renderSection(section) {
   const div = document.createElement('div');
   div.className = 'one360-section';
@@ -5687,6 +5800,13 @@ function renderSection(section) {
   titleDiv.className = 'one360-section-title';
   titleDiv.textContent = section.title;
   div.appendChild(titleDiv);
+  // 섹션 단위 메일 복사(Contract 등 section.copyable) — 드릴다운 상세는 포함하지 않는다.
+  if (section.copyable) {
+    div.classList.add('has-copy-btn');
+    div.appendChild(makeCopyButton(() => EmailCopy.wrapEmail(
+      EmailCopy.sectionToEmailHtml(section, chartImgOf, { skipText: COPY_SKIP_TEXT }),
+      _viewStack[0] && _viewStack[0].heading)));
+  }
 
   // Subtitle
   if (section.subtitle) {
@@ -5793,6 +5913,8 @@ function renderChartBlock(block) {
 
   const canvas = document.createElement('canvas');
   wrapper.appendChild(canvas);
+  // 메일 복사 시 PNG 로 캡처하기 위해 블록에 canvas 참조(비열거 — JSON 직렬화/비교에 안 섞이게)
+  try { Object.defineProperty(block, '_canvas', { value: canvas, enumerable: false, configurable: true, writable: true }); } catch (_) {}
 
   // 값 포맷터 — fmt('eur'|'pct'|'int') 지정 가능, 없으면 block.valueFmt.
   const fmtVal = (val, fmt) => {
@@ -5874,6 +5996,7 @@ function renderChartBlock(block) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
+      animation: false, // 🔧 Codex LOW: 메일 복사 시 애니메이션 중간 프레임(빈/보간 차트) 캡처 방지 + 렌더 가속
       plugins: {
         legend: {
           display: !block.compact && (block.showLegend === true || datasets.filter(d => !d._hideLegend).length > 1),
@@ -6013,6 +6136,7 @@ function renderOpp(rows) {
   }
 
   let html = '<div class="opp-list">';
+  const copyData = []; // 메일 복사용(카드 순서와 같은 인덱스)
   for (const row of future) {
     const type = row._type || '';
     const oppId = type === 'Service' ? (row.Opportunity_ID || '') : (row.OpportunityID || '');
@@ -6025,19 +6149,26 @@ function renderOpp(rows) {
     const closingDate = getClosing(row);
     const yq = type === 'Service' ? (row.Year_Quarter_YYYY_Q_Q || '') : (row.Year_Quarter || '');
     const oppLink = oppId
-      ? `<a href="${HARMONY_OPP_URL}${oppId}" target="_blank" class="opp-id-link">${oppId}</a>`
+      ? `<a href="${HARMONY_OPP_URL}${encodeURIComponent(oppId)}" target="_blank" class="opp-id-link">${escHtml(oppId)}</a>`
       : '-';
     const acvFmt = acvRaw != null && acvRaw !== '' ? `€${Number(acvRaw).toLocaleString()}` : '-';
-    html += `<div class="opp-item">
-      <div class="opp-row">${oppLink}<span class="opp-badge opp-type-${type.toLowerCase()}">${type}</span></div>
-      <div class="opp-row opp-desc">${desc || '-'}</div>
-      <div class="opp-row"><span class="opp-label">DRM</span>${drm || '-'}&nbsp;&nbsp;<span class="opp-label">Status</span>${status || '-'}</div>
-      <div class="opp-row"><span class="opp-label">ACV</span>${acvFmt}&nbsp;&nbsp;<span class="opp-label">YQ</span>${yq || '-'}</div>
-      <div class="opp-row"><span class="opp-label">Closing</span>${closingDate || '-'}</div>
+    copyData.push({ id: oppId, url: oppId ? HARMONY_OPP_URL + encodeURIComponent(oppId) : '', type, desc, drm, status,
+      acv: acvFmt, yq, closing: closingDate });
+    html += `<div class="opp-item has-copy-btn" data-copy-idx="${copyData.length - 1}">
+      <div class="opp-row">${oppLink}<span class="opp-badge opp-type-${escHtml(type.toLowerCase())}">${escHtml(type)}</span></div>
+      <div class="opp-row opp-desc">${escHtml(desc || '-')}</div>
+      <div class="opp-row"><span class="opp-label">DRM</span>${escHtml(drm || '-')}&nbsp;&nbsp;<span class="opp-label">Status</span>${escHtml(status || '-')}</div>
+      <div class="opp-row"><span class="opp-label">ACV</span>${escHtml(acvFmt)}&nbsp;&nbsp;<span class="opp-label">YQ</span>${escHtml(yq || '-')}</div>
+      <div class="opp-row"><span class="opp-label">Closing</span>${escHtml(closingDate || '-')}</div>
     </div>`;
   }
   html += '</div>';
   panel.innerHTML = html;
+  // Opp 카드 단위 메일 복사 버튼
+  panel.querySelectorAll('.opp-item[data-copy-idx]').forEach(el => {
+    const o = copyData[Number(el.dataset.copyIdx)];
+    if (o) el.appendChild(makeCopyButton(() => EmailCopy.wrapEmail(EmailCopy.oppToEmailHtml(o), `${selectedAccountLabel()} — Opp`)));
+  });
 }
 
 async function loadOpp() {
@@ -6202,7 +6333,7 @@ async function loadAI360() {
   } catch (err) {
     if (isStale()) return;
     console.error('[CSM] AI360 로드 실패:', err);
-    body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">오류: ${err.message}</div>`;
+    body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">${escHtml(t('errorPrefix'))}: ${escHtml(localizeError(err.message))}</div>`;
   }
 }
 
@@ -6420,7 +6551,7 @@ async function loadDowntime() {
   } catch (err) {
     if (isStale()) return;
     console.error('[CSM] Downtime 로드 실패:', err);
-    body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">오류: ${err.message}</div>`;
+    body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">${escHtml(t('errorPrefix'))}: ${escHtml(localizeError(err.message))}</div>`;
   }
 }
 
@@ -6514,7 +6645,7 @@ function renderDowntime() {
   const info = document.createElement('div');
   info.className = 'downtime-info';
   if (f) {
-    info.innerHTML = `필터: <span class="downtime-badge">${f.label} <span class="dt-x" title="필터 해제">✕</span></span> <span class="dt-count">${rows.length} / ${allRows.length}건</span>`;
+    info.innerHTML = `${escHtml(t('filterLabel'))}: <span class="downtime-badge">${f.label} <span class="dt-x" title="${escHtml(t('filterClear'))}">✕</span></span> <span class="dt-count">${rows.length} / ${escHtml(tf('countN', { n: allRows.length }))}</span>`;
     const x = info.querySelector('.downtime-badge');
     if (x) x.addEventListener('click', () => { _downtimeFilter = null; renderDowntime(); });
   } else {
@@ -6658,13 +6789,26 @@ async function loadContract() {
 }
 
 // SA 필터(현재 체크된 컴포넌트) → 클라이언트 필터 → 상태별 그룹핑 → 루트 패널 build.
+function selectedPcf() {
+  const checked = Array.from(document.querySelectorAll('.pcf-chk:checked')).map(c => c.value);
+  return { current: checked.includes('Current'), future: checked.includes('Future') };
+}
+
 function renderContract() {
   const contractTab = document.getElementById('contractTab');
   if (!contractTab || !_contractAll) return;
   const body = contractTab.querySelector('.overview-section-body');
 
   const activeSaNames = selectedSaNames();
-  const rows = (_contractAll.rows || []).filter(row => bucketMatches(row, activeSaNames));
+  const pcf = selectedPcf(); // 🔧 2026-12-08: Contract Current/Future 필터(크롬과 동일, 값 기준)
+  const rows = (_contractAll.rows || [])
+    .filter(row => bucketMatches(row, activeSaNames))
+    .filter(row => {
+      const tv = (row.values || {}).Item_Past_Current_Future;
+      if (tv === 'Current') return pcf.current;
+      if (tv === 'Future') return pcf.future;
+      return false; // Current/Future 만 조회 — 그 외 값은 노출 안 함(크롬과 동일)
+    });
 
   if (!rows.length) {
     body.innerHTML = '<div style="color: var(--text-muted); font-size: 12px;">계약 정보가 없습니다.</div>';
@@ -6723,6 +6867,7 @@ function renderContract() {
       title: `계약 — ${sa}`,
       group: 'contract',
       sa,
+      copyable: true, // 메일 복사(섹션 단위, 드릴다운 제외)
       blocks: [
         { kind: 'kv', rows: materialRows },
         { kind: 'text', text: `계약 ${contracts.length}건 (클릭하여 상세)` }
@@ -6782,21 +6927,7 @@ async function loadCACV() {
 const _r0 = (v) => (v == null || !Number.isFinite(v) ? null : Math.round(v));
 const _r1 = (v) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 10) / 10);
 const _r2 = (v) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 100) / 100);
-function cacvInsightInput(bySa) {
-  const A = CacvAnalytics;
-  return Object.entries(bySa || {}).map(([sa, d]) => {
-    const s = A.summarizeForInsight({ label: sa, totalsByMonth: d.totalsByMonth, products: d.products });
-    if (s.empty) return null;
-    const f = s.forecast;
-    return {
-      sa, period: s.period, lastMonth: s.lastMonth, lastValueEur: _r0(s.lastValue),
-      momPct: _r1(s.mom.pct), momAbsEur: _r0(s.mom.abs), trend3: s.trend3, alerts: s.alerts,
-      forecast: f ? { month: f.month, eur: _r0(f.yhat), loEur: _r0(f.lo), hiEur: _r0(f.hi), r2: _r2(f.r2), lowConfidence: f.lowConfidence } : null,
-      services: s.products.slice(0, 8).map(p => ({ name: p.name, lastValueEur: _r0(p.lastValue), momPct: _r1(p.momPct),
-        trend3: p.trend3, zeroNow: p.zeroNow, stale: p.stale || false, lastMonth: p.lastMonth })),
-    };
-  }).filter(Boolean);
-}
+function cacvInsightInput(bySa) { return UsageInsightInput.cacvInsightInput(bySa); } // 공유 모듈 — 서버 캐시 키 일치(작업 C)
 const _usageInsightCache = new Map(); // `${kind}|${crmId}|${lang}|${json}` → { lines } | { lines:null, reason }
 const _usageInsightPending = new Map(); // 같은 키 진행 중 promise 공유
 // 탭 본문 맨 위에 AI Insight 카드를 붙인다. 같은 입력이면 메모리 캐시(서버도 입력 해시 캐시).
@@ -6810,6 +6941,15 @@ async function requestUsageInsight(kind, tabId, summaries) {
   card.className = 'ai-usage-insight';
   card.innerHTML = '<div class="ai-usage-insight-title">✨ AI Insight</div>'
     + `<div class="ai-usage-insight-body muted">${escHtml(t('aiGenerating'))}</div>`;
+  // 탭 전체(Insight + SA 섹션 + 차트) 메일 복사 — 카드 우상단
+  card.classList.add('has-copy-btn');
+  card.appendChild(makeCopyButton(() => {
+    const rootView = _viewStack[0];
+    const secs = rootView && rootView.containerGroup === kind ? (rootView.sections || []) : [];
+    const insightHtml = EmailCopy.insightToEmailHtml(card._lines || [], card._source || '');
+    return EmailCopy.wrapEmail(insightHtml + secs.map(sec => EmailCopy.sectionToEmailHtml(sec, chartImgOf, { skipText: COPY_SKIP_TEXT })).join(''),
+      rootView && rootView.heading);
+  }));
   body.prepend(card);
   const json = JSON.stringify(summaries);
   const key = `${kind}|${crmId}|${lang}|${json}`;
@@ -6823,8 +6963,10 @@ async function requestUsageInsight(kind, tabId, summaries) {
       b.classList.remove('muted');
       const months = summaries.map(x => x.lastMonth || x.baseMonth).filter(Boolean).sort();
       const src = kind === 'cacv' ? 'ONE360 cACV' : 'ONE360 Consumption';
+      const srcText = tf('aiSource', { src, m: months.length ? ` ~${months[months.length - 1]}` : '' });
+      card._lines = res.lines; card._source = srcText; // 메일 복사용
       b.innerHTML = res.lines.map(l => `<div>• ${escHtml(l)}</div>`).join('')
-        + `<div class="ai-usage-insight-src">${escHtml(tf('aiSource', { src, m: months.length ? ` ~${months[months.length - 1]}` : '' }))}</div>`;
+        + `<div class="ai-usage-insight-src">${escHtml(srcText)}</div>`;
     } else if (res && res.reason === 'unsupported-numbers') {
       b.textContent = t('aiGuarded');
     } else {
@@ -6884,25 +7026,7 @@ function fmtEur(v) {
   return '€' + Number(v).toLocaleString('en-US', { maximumFractionDigits: 0 });
 }
 
-function aggregateCacvBySa(rows) {
-  const bySa = {};
-  (rows || []).forEach(row => {
-    const v = row.values || row;
-    const l = row.labels || {};
-    const sa = l.Solution_Area_ID || v.Solution_Area_ID || 'Unknown';
-    const product = l.Logical_Product_ID || v.Logical_Product_ID || '(미상 제품)';
-    const month = v.Month ? String(v.Month).slice(0, 7) : null;
-    if (!month) return;
-    const val = Number(v.Monthly_CACV_EUR_Budget_Current_Year_Financial_Restricted || 0);
-    if (!Number.isFinite(val) || !/^\d{4}-\d{2}$/.test(month)) return; // 비숫자/잘못된 월 → 버림(NaN 차트 유입 방지, Codex MEDIUM)
-    if (!bySa[sa]) bySa[sa] = { totalsByMonth: {}, products: {} };
-    const d = bySa[sa];
-    if (!d.products[product]) d.products[product] = {};
-    d.products[product][month] = (d.products[product][month] || 0) + val;
-    d.totalsByMonth[month] = (d.totalsByMonth[month] || 0) + val;
-  });
-  return bySa;
-}
+function aggregateCacvBySa(rows) { return UsageInsightInput.aggregateCacvBySa(rows); } // 공유 모듈(usage-insight-input.js) — relay 배치와 같은 코드
 
 function buildCacvSections(bySa) {
   const A = CacvAnalytics;
@@ -7102,137 +7226,7 @@ function computeMetricRowValue(m, saId, entry) {
   return { label, value, tone: ratioTone(ratio), key };
 }
 
-function buildConsumptionSections(layout, trendByMetric, now = new Date()) {
-  const A = CacvAnalytics;
-  const curMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  const PALETTE = ['#0078d4', '#2e7d32', '#8e24aa', '#ef6c00', '#00897b', '#c2185b', '#5d4037', '#3949ab'];
-  const ARROW = { up: '↗', flat: '→', down: '↘' };
-  // 작은 값(0.004 등)은 유효숫자로 — 반올림 0 표기 금지(Codex LOW)
-  const n0 = (v) => (v == null ? '—' : (v !== 0 && Math.abs(v) < 1)
-    ? Number(v).toLocaleString('en-US', { maximumSignificantDigits: 3 })
-    : Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 }));
-  // null/빈값은 결측(0 아님 — Codex MEDIUM: 결측월이 0%·MoM -100%·저활용으로 둔갑)
-  const num = (v) => (v === null || v === undefined || v === '' ? NaN : Number(v));
-  const pct = (p) => (p == null ? '—' : `${p >= 0 ? '▲ +' : '▼ '}${p.toFixed(1)}%`);
-  // 최근 "달력" 3개월(마지막 관측월 포함) 안의 관측만(Codex MEDIUM)
-  const trend3 = (map) => {
-    const all = Object.keys(map).sort();
-    if (!all.length) return 'flat';
-    const lastI = A.monthIndex(all[all.length - 1]);
-    const ks = all.filter(k => A.monthIndex(k) >= lastI - 2);
-    if (ks.length < 2) return 'flat';
-    const a = map[ks[0]], b = map[ks[ks.length - 1]];
-    if (!a) return b > 0 ? 'up' : 'flat';
-    const p = (b - a) / Math.abs(a) * 100;
-    return p > 2 ? 'up' : p < -2 ? 'down' : 'flat';
-  };
-  return (layout || []).map(({ sa, list }) => {
-    const metrics = list.map(({ v: m, saId }) => {
-      const label = m.MetricText || m.MetricID;
-      const entry = trendByMetric[layoutKey(saId, m.MetricID)];
-      const used = {}, ent = {};
-      ((entry && entry.rows) || []).forEach(r => {
-        const p = r.values || r;
-        const mo = fmtMonth(p.CalendarMonthYYYYMM);
-        if (!/^\d{4}-\d{2}$/.test(mo)) return;
-        const u = num(p.No_Utilized_Max_), e = num(p.No_Entitled_Max_);
-        if (Number.isFinite(u)) used[mo] = u;
-        if (Number.isFinite(e)) ent[mo] = e;
-      });
-      const months = Object.keys(used).sort();
-      // 통계용 = 완료월만(당월 이후 제외). 완료월이 하나도 없으면 있는 그대로.
-      const doneMonths = months.filter(mo => mo < curMonth);
-      const statMonths = doneMonths.length ? doneMonths : months;
-      const partial = statMonths.length < months.length;
-      const provisional = !doneMonths.length && months.length > 0; // 당월 데이터만 → 확정 판정 보류(Codex MEDIUM)
-      const pick = (map) => Object.fromEntries(statMonths.filter(mo => map[mo] != null).map(mo => [mo, map[mo]]));
-      const usedS = pick(used), entS = pick(ent);
-      const last = statMonths[statMonths.length - 1];
-      const unlimited = m.Unlimited_Entitlement_Flag === 'X';
-      const lastUsed = last ? used[last] : null;
-      const lastEnt = last ? ent[last] : null;
-      const ratio = !unlimited && lastEnt > 0 ? lastUsed / lastEnt * 100 : null;
-      const diffs = A.monthlyDiff(usedS);
-      const mom = diffs.length ? diffs[diffs.length - 1].deltaPct : null;
-      const breach = !unlimited ? A.forecastLimitBreach(usedS, entS, 12) : null;
-      const hasAnyRatio = !unlimited && Object.keys(ent).some(mo => ent[mo] > 0 && used[mo] != null);
-      const status = (ratio == null || provisional) ? 'none' : breach && breach.status === 'over' ? 'over'
-        : breach && breach.status === 'forecast' ? 'breach' : ratio < 30 ? 'under' : 'normal';
-      // 추이 실패/없음 → 스냅샷(_ActualMeasured/_Licensed) 폴백 표기(Codex MEDIUM: 과거 iOS 는 40 / 100 (40%) 를 보여줌)
-      const snapUsed = num(m._ActualMeasured), snapLic = num(m._Licensed);
-      const snapshot = !months.length && (Number.isFinite(snapUsed) || Number.isFinite(snapLic))
-        ? { used: Number.isFinite(snapUsed) ? snapUsed : null, lic: Number.isFinite(snapLic) ? snapLic : null } : null;
-      return { id: m.MetricID, label, used, ent, months, last, lastUsed, lastEnt, ratio, mom, breach, status, unlimited,
-        trend: trend3(usedS), partial, provisional, hasAnyRatio, snapshot };
-    });
-    // 정렬: 초과 → 도달 예상(빠른 순) → 사용률 높은 순 → 사용률 없음(무제한/계약 0) → 추이 없음
-    const rank = (x) => (x.status === 'over' ? 0 : x.status === 'breach' ? 1 : x.ratio != null ? 2 : x.months.length ? 3 : 4);
-    // (최근월 계약이 비어도 과거 사용률 이력이 있으면 차트 유지 — Codex MEDIUM)
-    metrics.sort((a, b) => rank(a) - rank(b)
-      || (a.status === 'breach' && b.status === 'breach' ? a.breach.monthsAway - b.breach.monthsAway : 0)
-      || (b.ratio ?? -1) - (a.ratio ?? -1) || a.label.localeCompare(b.label));
-
-    const allMonths = [...new Set(metrics.flatMap(x => x.months))].sort();
-    const baseMonth = metrics.map(x => x.last).filter(Boolean).sort().pop();
-    const anyPartial = metrics.some(x => x.partial);
-    // 기준월보다 오래된 관측으로 끝난 메트릭 = stale(Codex MEDIUM): 자기 관측월을 표기하고 위험 집계에서 제외
-    metrics.forEach(x => { x.stale = !!(x.last && baseMonth && x.last < baseMonth); });
-    const blocks = [];
-    const rated = metrics.filter(x => x.hasAnyRatio);
-    if (rated.length && allMonths.length) {
-      const series = rated.map((x, i) => ({
-        label: x.label, color: PALETTE[i % PALETTE.length], valueFmt: 'pct',
-        values: allMonths.map(mo => (x.ent[mo] > 0 && x.used[mo] != null ? x.used[mo] / x.ent[mo] * 100 : null)),
-      }));
-      series.push({ role: 'limit', label: t('limit100'), tone: 'warn', dashed: true, valueFmt: 'pct', values: allMonths.map(() => 100) });
-      blocks.push({ kind: 'chart', mode: 'line', valueFmt: 'pct', showAxis: true, showLegend: true, labels: allMonths, series });
-    }
-    metrics.forEach(x => {
-      if (!x.months.length) {
-        if (x.snapshot) {
-          const r = x.snapshot.lic > 0 && x.snapshot.used != null ? ` (${Math.round(x.snapshot.used / x.snapshot.lic * 100)}%)` : '';
-          const u = x.unlimited ? tf('unlimitedUse', { u: n0(x.snapshot.used) }) : `${n0(x.snapshot.used)} / ${x.snapshot.lic > 0 ? n0(x.snapshot.lic) : '—'}${r}`;
-          blocks.push({ kind: 'text', metric: x.id, text: `${x.label} · ${u} · ${t('snapshotBasis')}` });
-        } else {
-          blocks.push({ kind: 'text', metric: x.id, text: `${x.label} · ${t('noTrend')}` });
-        }
-        return;
-      }
-      let txt;
-      if (x.unlimited) txt = `${x.label} · ${tf('unlimitedUse', { u: n0(x.lastUsed) })}`;
-      else {
-        const entTxt = x.lastEnt > 0 ? n0(x.lastEnt) : t('noEntitlement');
-        txt = `${x.label} · ${n0(x.lastUsed)} / ${entTxt}${x.ratio != null ? ` (${Math.round(x.ratio)}%)` : ''} · MoM ${pct(x.mom)} ${ARROW[x.trend]}`;
-        if (x.provisional) txt += ` · ${tf('inProgressShort', { m: x.last })}`;
-        else if (x.stale) txt += ` · ${tf('staleShort', { m: x.last })}`;
-        else if (x.status === 'over') txt += ` · ${t('overFlag')}`;
-        else if (x.status === 'breach') txt += ` · ${tf('reachFlag', { m: x.breach.month, k: x.breach.monthsAway, ref: x.breach.lowConfidence ? t('refShort') : '' })}`;
-        else if (x.status === 'under') txt += ` · ${t('underFlag')}`;
-      }
-      blocks.push({ kind: 'text', metric: x.id, text: txt });
-      if (x.hasAnyRatio) {
-        blocks.push({ kind: 'chart', compact: true, mode: 'line', labels: x.months, series: [
-          { label: 'Used', tone: 'ok', values: x.months.map(mo => x.used[mo]) },
-          { label: 'Entitled', tone: 'warn', dashed: true, values: x.months.map(mo => (x.ent[mo] != null ? x.ent[mo] : null)) },
-        ] });
-      }
-    });
-    const cnt = (st) => metrics.filter(x => x.status === st && !x.stale).length;
-    const risk = [[t('overLimit'), cnt('over')], [t('reachExpected'), cnt('breach')], [t('underused'), cnt('under')]]
-      .filter(([, c]) => c > 0).map(([k, c]) => `${k} ${c}`);
-    const subtitle = `${tf('metricsN', { n: metrics.length })} · ${tf('basis', { m: baseMonth || '—' })}${anyPartial ? ' ' + tf('inProgressExcl', { m: curMonth }) : ''}${risk.length ? ' · ' + risk.join(' · ') : ''}`;
-    // AI Insight 입력(작업 B) — 화면과 같은 반올림, 위험 순.
-    const insight = { sa, baseMonth: baseMonth || null, currentMonthExcluded: anyPartial ? curMonth : null,
-      metrics: metrics.slice(0, 10).map(x => ({
-        name: x.label, lastMonth: x.last || null, used: x.lastUsed, entitled: x.lastEnt > 0 ? x.lastEnt : null,
-        usagePct: x.ratio != null ? Math.round(x.ratio) : null, momPct: x.mom != null ? Math.round(x.mom * 10) / 10 : null,
-        trend3: x.trend, status: x.stale ? 'stale' : x.status, unlimited: x.unlimited,
-        limitReachMonth: x.breach && x.breach.status === 'forecast' ? x.breach.month : null,
-        monthsToLimit: x.breach && x.breach.status === 'forecast' ? x.breach.monthsAway : null,
-        forecastLowConfidence: x.breach ? !!x.breach.lowConfidence : null })) };
-    return { title: `${t('usageTitle')} — ${sa}`, group: 'consumption', sa, subtitle, blocks, insight };
-  });
-}
+function buildConsumptionSections(layout, trendByMetric, now = new Date()) { return UsageInsightInput.buildConsumptionSections(layout, trendByMetric, now, { t, tf }); } // 공유 모듈
 
 function renderConsumption() {
   const consumptionTab = document.getElementById('consumptionTab');
