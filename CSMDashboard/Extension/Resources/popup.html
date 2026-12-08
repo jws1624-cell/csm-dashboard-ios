@@ -21,7 +21,7 @@
   <div class="header-right">
     <button id="btnAddFavourite" class="icon-btn hdr-fav-btn hidden" title="Favourite">☆</button>
     <button id="btnRefresh" class="icon-btn" title="새로고침">↻</button>
-    <button id="btnSettings" class="icon-btn" title="설정">⚙</button>
+    <button id="btnSettings" class="icon-btn" title="설정" data-i18n-title="settingsTitle">⚙</button>
   </div>
 </header>
 
@@ -70,7 +70,7 @@
 <!-- ── 설정 패널 (드롭다운) ─────────────────────────────── -->
 <div id="settingsPanel" class="settings-panel hidden">
   <div class="settings-header">
-    <span class="settings-title">설정</span>
+    <span class="settings-title" data-i18n="settingsTitle">설정</span>
     <button id="btnSettingsClose" class="settings-close">✕</button>
   </div>
   <div class="settings-section">
@@ -133,7 +133,7 @@
     <div class="settings-section-label settings-section-label-row">
       <span>Team Members</span>
       <div style="display:flex;gap:4px">
-        <button id="btnResetOwners" class="btn-ghost btn-xs" title="서버 기본값으로 초기화">↺ Reset</button>
+        <button id="btnResetOwners" class="btn-ghost btn-xs" title="기본값(한국팀)으로 초기화" data-i18n-title="settingsResetOwnersTitle">↺ Reset</button>
         <button id="btnAddOwner" class="btn-ghost btn-xs">+ Add</button>
       </div>
     </div>

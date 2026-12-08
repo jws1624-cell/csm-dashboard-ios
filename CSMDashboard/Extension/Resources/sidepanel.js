@@ -100,6 +100,7 @@ const STRINGS = {
     searchPlaceholder: '고객사 / 케이스 번호 검색…',
     period1m: '1개월', period3m: '3개월', period6m: '6개월',
     search: '조회', tabAll: '전체', tabNotifications: '🔔 Notifications',
+    settingsTitle: '설정', settingsResetOwnersTitle: '기본값(한국팀)으로 초기화',
     settingsLanguage: '언어', settingsTheme: '테마',
     settingsStartTab: '시작 탭', settingsFavBackup: 'Favourite 백업',
     favExport: '⬆ 내보내기', favImport: '⬇ 불러오기',
@@ -208,6 +209,7 @@ const STRINGS = {
     searchPlaceholder: 'Account / Case number search…',
     period1m: '1 Month', period3m: '3 Months', period6m: '6 Months',
     search: 'Search', tabAll: 'All', tabNotifications: '🔔 Notifications',
+    settingsTitle: 'Settings', settingsResetOwnersTitle: 'Reset to default (Korea team)',
     settingsLanguage: 'Language', settingsTheme: 'Theme',
     settingsStartTab: 'Start Tab', settingsFavBackup: 'Favourite Backup',
     favExport: '⬆ Export', favImport: '⬇ Import',
@@ -316,6 +318,7 @@ const STRINGS = {
     searchPlaceholder: '搜索客户 / 案例编号…',
     period1m: '1个月', period3m: '3个月', period6m: '6个月',
     search: '查询', tabAll: '全部', tabNotifications: '🔔 通知',
+    settingsTitle: '设置', settingsResetOwnersTitle: '重置为默认（韩国团队）',
     settingsLanguage: '语言', settingsTheme: '主题',
     settingsStartTab: '起始标签', settingsFavBackup: '收藏备份',
     favExport: '⬆ 导出', favImport: '⬇ 导入',
@@ -424,6 +427,7 @@ const STRINGS = {
     searchPlaceholder: '顧客 / ケース番号で検索…',
     period1m: '1ヶ月', period3m: '3ヶ月', period6m: '6ヶ月',
     search: '検索', tabAll: 'すべて', tabNotifications: '🔔 通知',
+    settingsTitle: '設定', settingsResetOwnersTitle: 'デフォルト（韓国チーム）に戻す',
     settingsLanguage: '言語', settingsTheme: 'テーマ',
     settingsStartTab: '開始タブ', settingsFavBackup: 'お気に入りバックアップ',
     favExport: '⬆ エクスポート', favImport: '⬇ インポート',
@@ -559,7 +563,7 @@ const STRINGS_X = {
     dtTotal: '총 이벤트', dtSla: 'SLA 관련', dtAll: '전체', dtNone: 'Downtime 이벤트 없음 ({p})', dtSort: '이벤트 {n}건 (행 {r}) · 시작 시각 내림차순 (GMT)', dtPeriod: '기간: 최근 {p} ({from}~)', dtChipHint: '클릭: {label}만 필터 (재클릭 해제)', dtCopyTitle: '현재 표시된 테이블을 클립보드에 복사 (TSV)', dtSpcTitle: 'SPC 공지 상세 (SPC 인증 필요)', dtTruncated: '⚠ 이벤트가 많아 최근 {r}행까지만 표시합니다', dtYear: '1년',
     downtimeFailed: 'Downtime 조회 실패', retryTabHint: '탭을 다시 누르면 재조회합니다.',
     errOne360Timeout: 'ONE360 응답 없음({s}초) — 서버 지연. 잠시 후 다시 시도하세요.', errItsmTimeout: 'ITSM 응답 없음({s}초)',
-errItsmSession: 'ITSM 세션 확보 실패 — Chrome 에서 SAP SSO 로그인 상태를 확인하세요.', errItsm403: 'ITSM 403 — 권한 없음(ACL 확인 필요).', errItsmExpired: 'ITSM 세션 만료', errOne360Session: 'ONE360 세션 없음 — Chrome 에서 one360.for.sap 에 SSO 로그인 후 다시 시도하세요.', errOne360Sso: 'ONE360 SSO 실패', errOne360SsoTimeout: 'ONE360 SSO 타임아웃(30초)', errOne360SsoClosed: 'ONE360 SSO 탭이 닫혔습니다', errOne360Cooldown: 'ONE360 SSO 재시도 대기({s}초) — 잠시 후 다시 시도하세요.', errOne360Net: 'ONE360 네트워크 오류', errOne360Parse: 'ONE360 응답 해석 실패',
+    errItsmAuth: 'ITSM 인증 실패', errNet: '{sys} 네트워크 오류', errUpload: '업로드 실패({s})', errItsmSession: 'ITSM 세션 확보 실패 — Safari 에서 SAP SSO 로그인 상태를 확인하세요.', errItsm403: 'ITSM 403 — 권한 없음(ACL 확인 필요).', errItsmExpired: 'ITSM 세션 만료', errOne360Session: 'ONE360 세션 없음 — Safari 에서 one360.for.sap 에 SSO 로그인 후 다시 시도하세요.', errOne360Sso: 'ONE360 SSO 실패', errOne360SsoTimeout: 'ONE360 SSO 타임아웃(30초)', errOne360SsoClosed: 'ONE360 SSO 탭이 닫혔습니다', errOne360Cooldown: 'ONE360 SSO 재시도 대기({s}초) — 잠시 후 다시 시도하세요.', errOne360Net: 'ONE360 네트워크 오류', errOne360Parse: 'ONE360 응답 해석 실패',
     errOne360Login: 'ONE360 로그인 필요 — one360.for.sap 에 SSO 로그인 후 다시 시도하세요.', errorPrefix: '오류',
   },
   en: {
@@ -585,7 +589,7 @@ errItsmSession: 'ITSM 세션 확보 실패 — Chrome 에서 SAP SSO 로그인 �
     dtTotal: 'Total events', dtSla: 'SLA relevant', dtAll: 'All', dtNone: 'No downtime events ({p})', dtSort: '{n} events ({r} rows) · start time descending (GMT)', dtPeriod: 'Period: last {p} (from {from})', dtChipHint: 'Click: filter by {label} (click again to clear)', dtCopyTitle: 'Copy the displayed table to clipboard (TSV)', dtSpcTitle: 'SPC notification details (SPC login required)', dtTruncated: '⚠ Too many events — showing the latest {r} rows only', dtYear: '1 year',
     downtimeFailed: 'Downtime query failed', retryTabHint: 'Click the tab again to retry.',
     errOne360Timeout: 'ONE360 no response ({s}s) — server delay. Please retry shortly.', errItsmTimeout: 'ITSM no response ({s}s)',
-errItsmSession: 'Could not establish an ITSM session — check your SAP SSO login in Chrome.', errItsm403: 'ITSM 403 — no permission (check ACL).', errItsmExpired: 'ITSM session expired', errOne360Session: 'No ONE360 session — sign in to one360.for.sap via SSO in Chrome and retry.', errOne360Sso: 'ONE360 SSO failed', errOne360SsoTimeout: 'ONE360 SSO timed out (30s)', errOne360SsoClosed: 'The ONE360 SSO tab was closed', errOne360Cooldown: 'ONE360 SSO retry cooldown ({s}s) — please try again shortly.', errOne360Net: 'ONE360 network error', errOne360Parse: 'Could not parse the ONE360 response',
+    errItsmAuth: 'ITSM authentication failed', errNet: '{sys} network error', errUpload: 'Upload failed ({s})', errItsmSession: 'Could not establish an ITSM session — check your SAP SSO login in Safari.', errItsm403: 'ITSM 403 — no permission (check ACL).', errItsmExpired: 'ITSM session expired', errOne360Session: 'No ONE360 session — sign in to one360.for.sap via SSO in Safari and retry.', errOne360Sso: 'ONE360 SSO failed', errOne360SsoTimeout: 'ONE360 SSO timed out (30s)', errOne360SsoClosed: 'The ONE360 SSO tab was closed', errOne360Cooldown: 'ONE360 SSO retry cooldown ({s}s) — please try again shortly.', errOne360Net: 'ONE360 network error', errOne360Parse: 'Could not parse the ONE360 response',
     errOne360Login: 'ONE360 login required — sign in to one360.for.sap via SSO and retry.', errorPrefix: 'Error',
   },
   ja: {
@@ -611,7 +615,7 @@ errItsmSession: 'Could not establish an ITSM session — check your SAP SSO logi
     dtTotal: 'イベント合計', dtSla: 'SLA対象', dtAll: 'すべて', dtNone: 'Downtimeイベントなし（{p}）', dtSort: 'イベント {n}件（{r}行）· 開始時刻の降順 (GMT)', dtPeriod: '期間: 直近{p}（{from}〜）', dtChipHint: 'クリック: {label}のみ絞り込み（再クリックで解除）', dtCopyTitle: '表示中の表をクリップボードにコピー (TSV)', dtSpcTitle: 'SPC通知の詳細（SPC認証が必要）', dtTruncated: '⚠ イベントが多いため直近{r}行のみ表示しています', dtYear: '1年',
     downtimeFailed: 'Downtimeの取得に失敗', retryTabHint: 'タブを再度押すと再取得します。',
     errOne360Timeout: 'ONE360 応答なし({s}秒) — サーバー遅延。しばらくして再試行してください。', errItsmTimeout: 'ITSM 応答なし({s}秒)',
-errItsmSession: 'ITSM セッションを確保できません — Chrome で SAP SSO のログイン状態を確認してください。', errItsm403: 'ITSM 403 — 権限がありません（ACL を確認してください）。', errItsmExpired: 'ITSM セッションの有効期限切れ', errOne360Session: 'ONE360 セッションなし — Chrome で one360.for.sap に SSO ログイン後に再試行してください。', errOne360Sso: 'ONE360 SSO に失敗', errOne360SsoTimeout: 'ONE360 SSO タイムアウト（30秒）', errOne360SsoClosed: 'ONE360 SSO タブが閉じられました', errOne360Cooldown: 'ONE360 SSO 再試行待ち（{s}秒）— しばらくしてから再試行してください。', errOne360Net: 'ONE360 ネットワークエラー', errOne360Parse: 'ONE360 応答の解析に失敗',
+    errItsmAuth: 'ITSM 認証に失敗', errNet: '{sys} ネットワークエラー', errUpload: 'アップロード失敗（{s}）', errItsmSession: 'ITSM セッションを確保できません — Safari で SAP SSO のログイン状態を確認してください。', errItsm403: 'ITSM 403 — 権限がありません（ACL を確認してください）。', errItsmExpired: 'ITSM セッションの有効期限切れ', errOne360Session: 'ONE360 セッションなし — Safari で one360.for.sap に SSO ログイン後に再試行してください。', errOne360Sso: 'ONE360 SSO に失敗', errOne360SsoTimeout: 'ONE360 SSO タイムアウト（30秒）', errOne360SsoClosed: 'ONE360 SSO タブが閉じられました', errOne360Cooldown: 'ONE360 SSO 再試行待ち（{s}秒）— しばらくしてから再試行してください。', errOne360Net: 'ONE360 ネットワークエラー', errOne360Parse: 'ONE360 応答の解析に失敗',
     errOne360Login: 'ONE360 ログインが必要 — one360.for.sap に SSO ログイン後に再試行してください。', errorPrefix: 'エラー',
   },
   zh: {
@@ -637,7 +641,7 @@ errItsmSession: 'ITSM セッションを確保できません — Chrome で SAP
     dtTotal: '事件总数', dtSla: 'SLA 相关', dtAll: '全部', dtNone: '无 Downtime 事件（{p}）', dtSort: '事件 {n} 件（{r} 行）· 按开始时间降序 (GMT)', dtPeriod: '期间：最近{p}（{from} 起）', dtChipHint: '点击：仅筛选 {label}（再次点击取消）', dtCopyTitle: '将当前表格复制到剪贴板 (TSV)', dtSpcTitle: 'SPC 通知详情（需 SPC 认证）', dtTruncated: '⚠ 事件过多，仅显示最近 {r} 行', dtYear: '1年',
     downtimeFailed: 'Downtime 查询失败', retryTabHint: '再次点击标签重新查询。',
     errOne360Timeout: 'ONE360 无响应({s}秒) — 服务器延迟，请稍后重试。', errItsmTimeout: 'ITSM 无响应({s}秒)',
-errItsmSession: '无法建立 ITSM 会话 — 请在 Chrome 中确认 SAP SSO 登录状态。', errItsm403: 'ITSM 403 — 无权限（请检查 ACL）。', errItsmExpired: 'ITSM 会话已过期', errOne360Session: '无 ONE360 会话 — 请在 Chrome 中通过 SSO 登录 one360.for.sap 后重试。', errOne360Sso: 'ONE360 SSO 失败', errOne360SsoTimeout: 'ONE360 SSO 超时（30秒）', errOne360SsoClosed: 'ONE360 SSO 标签页已关闭', errOne360Cooldown: 'ONE360 SSO 重试冷却（{s}秒）— 请稍后重试。', errOne360Net: 'ONE360 网络错误', errOne360Parse: '无法解析 ONE360 响应',
+    errItsmAuth: 'ITSM 认证失败', errNet: '{sys} 网络错误', errUpload: '上传失败（{s}）', errItsmSession: '无法建立 ITSM 会话 — 请在 Safari 中确认 SAP SSO 登录状态。', errItsm403: 'ITSM 403 — 无权限（请检查 ACL）。', errItsmExpired: 'ITSM 会话已过期', errOne360Session: '无 ONE360 会话 — 请在 Safari 中通过 SSO 登录 one360.for.sap 后重试。', errOne360Sso: 'ONE360 SSO 失败', errOne360SsoTimeout: 'ONE360 SSO 超时（30秒）', errOne360SsoClosed: 'ONE360 SSO 标签页已关闭', errOne360Cooldown: 'ONE360 SSO 重试冷却（{s}秒）— 请稍后重试。', errOne360Net: 'ONE360 网络错误', errOne360Parse: '无法解析 ONE360 响应',
     errOne360Login: '需要登录 ONE360 — 请通过 SSO 登录 one360.for.sap 后重试。', errorPrefix: '错误',
   },
 };
@@ -655,20 +659,26 @@ function localizeError(msg) {
   if ((r = m.match(/ONE360[^\n]*응답 없음\((\d+)초\)|응답 없음\((\d+)초\) — 서버 지연/))) return tf('errOne360Timeout', { s: r[1] || r[2] });
   if ((r = m.match(/응답 없음\((\d+)초\)/))) return tf('noResponse', { s: r[1] });
   if (/ONE360 로그인 필요/.test(m)) return t('errOne360Login');
-  // 🔧 2026-12-09: background 한국어 오류 전부 언어 설정 따라가게(가이드 캡처 중 영어 UI 에 한국어 ITSM 오류 노출 발견).
-  //   매칭된 구간만 치환 — 앞 접두어("LG Innotek Co., Ltd.: ")·뒤 원인 메시지는 보존.
-  const sub = (re, key, vars) => m.replace(re, vars ? tf(key, vars) : t(key));
-  if (/ITSM 세션 확보 실패[^\n]*/.test(m)) return sub(/ITSM 세션 확보 실패[^\n]*/, 'errItsmSession');
-  if (/ITSM 403 — 권한 없음[^\n]*/.test(m)) return sub(/ITSM 403 — 권한 없음[^\n]*/, 'errItsm403');
-  if (/ITSM 세션 만료/.test(m)) return sub(/ITSM 세션 만료/, 'errItsmExpired');
-  if ((r = m.match(/ONE360 SSO 재시도 쿨다운\((\d+)초\)[^\n]*/))) return sub(/ONE360 SSO 재시도 쿨다운\((\d+)초\)[^\n]*/, 'errOne360Cooldown', { s: r[1] });
-  if (/ONE360 SSO 타임아웃[^\n]*/.test(m)) return sub(/ONE360 SSO 타임아웃[^\n]*/, 'errOne360SsoTimeout');
-  if (/ONE360 SSO 탭이 닫힘/.test(m)) return sub(/ONE360 SSO 탭이 닫힘/, 'errOne360SsoClosed');
-  if (/ONE360 SSO 실패/.test(m)) return sub(/ONE360 SSO 실패/, 'errOne360Sso');
-  if (/ONE360 세션 (없음|확보 실패|재발급 실패|확인 실패)[^\n:]*/.test(m)) return sub(/ONE360 세션 (없음|확보 실패|재발급 실패|확인 실패)[^\n:]*/, 'errOne360Session');
-  if (/ONE360 fetch 네트워크 오류/.test(m)) return sub(/ONE360 fetch 네트워크 오류/, 'errOne360Net');
-  if (/ONE360 응답 파싱 실패/.test(m)) return sub(/ONE360 응답 파싱 실패/, 'errOne360Parse');
-  return m;
+  // 🔧 2026-12-09: background/fetch 한국어 오류 전부 언어 설정 따라가게. 규칙을 "모두 순서대로" 적용(중첩 메시지
+  //   "ONE360 세션 확인 실패: ONE360 SSO 재시도 쿨다운(12초)…" 도 바깥·원인 각각 번역), 콜론 뒤 원인(": Failed to fetch")은 보존.
+  const RULES = [
+    [/ITSM 세션 확보 실패(?: — [^\n:]*)?/g, () => t('errItsmSession')],
+    [/ITSM 세션 없음/g, () => t('errItsmSession')],
+    [/ITSM 인증 실패/g, () => t('errItsmAuth')],
+    [/ITSM 403 — 권한 없음[^\n:]*/g, () => t('errItsm403')],
+    [/ITSM 세션 만료/g, () => t('errItsmExpired')],
+    [/ONE360 SSO 재시도 쿨다운\((\d+)초\)(?: — [^\n:]*)?/g, (_, s) => tf('errOne360Cooldown', { s })],
+    [/ONE360 SSO 타임아웃(?: \(\d+초\))?/g, () => t('errOne360SsoTimeout')],
+    [/ONE360 SSO 탭이 닫힘/g, () => t('errOne360SsoClosed')],
+    [/ONE360 SSO 실패/g, () => t('errOne360Sso')],
+    [/ONE360 세션 (?:없음|확보 실패|재발급 실패|확인 실패)(?: — [^\n:]*)?/g, () => t('errOne360Session')],
+    [/(ITSM|ONE360)(?: fetch)? 네트워크 오류/g, (_, sys) => tf('errNet', { sys })],
+    [/ONE360 응답 파싱 실패/g, () => t('errOne360Parse')],
+    [/^업로드 (\d+)/, (_, s) => tf('errUpload', { s })],
+  ];
+  let out = m;
+  for (const [re, fn] of RULES) out = out.replace(re, fn);
+  return out;
 }
 
 function applyI18n() {
@@ -684,6 +694,10 @@ function applyI18n() {
   });
   document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
     el.placeholder = t(el.dataset.i18nPlaceholder);
+  });
+  // 2026-12-09: 툴팁(title)도 언어 설정 따라감(설정 버튼·Reset 등)
+  document.querySelectorAll('[data-i18n-title]').forEach(el => {
+    el.title = t(el.dataset.i18nTitle);
   });
 }
 
