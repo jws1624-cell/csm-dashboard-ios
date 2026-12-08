@@ -20,7 +20,7 @@ const SRC = fs.readFileSync(path.join(__dirname, '..', 'init-session.js'), 'utf8
 function loadModule() {
   const sandbox = {
     window: {}, console: { log() {}, warn() {}, error() {} },
-    setTimeout, clearTimeout, Promise, Date, Math, RegExp, JSON,
+    setTimeout, clearTimeout, Promise, Date, Math, RegExp, JSON, URL,
     // lease 하트비트용. 테스트가 끝나도 프로세스를 붙잡지 않게 unref.
     setInterval: (f, ms) => { const h = setInterval(f, ms); if (h && h.unref) h.unref(); return h; }, clearInterval,
     browser: undefined,
@@ -73,9 +73,9 @@ t('두 skip 경로 모두 단일 루프 waitForIdpSession(90초 하나)로', /r 
   && !/waitAfterSkip|pollWhileIdp|'left-idp'/.test(SRC));
 const loop = (SRC.match(/async function waitForIdpSession\([\s\S]*?\n  \}/) || [''])[0];
 t('루프: hardDeadline 하나(SESSION_TIMEOUT_MS), 유예 없음', /const hardDeadline = Date\.now\(\) \+ SESSION_TIMEOUT_MS/.test(loop) && !/IDP_WAIT_MS/.test(loop));
-t('루프: tabs.query 실패(url=null)면 판단 보류', /if \(url === null\) continue;/.test(loop));
+t('루프: tabs.query 실패(url=null)면 판단 보류', /if \(url === null\) \{ settledSince = 0; continue; \}/.test(loop));
 t('루프: interactive/inflight 면 탭 안 건드리고 대기', /st === 'idp-interactive' \|\| st === 'idp-inflight'[\s\S]{0,200}continue;/.test(loop));
-t('루프: IdP 벗어났고 lease 보유면 그 자리에서 재확보(acquireRedirect)', /if \(!holdsLease\) continue;[\s\S]{0,300}acquireRedirect\(cfg\)/.test(loop));
+t('루프: IdP 벗어났고 lease 보유면 그 자리에서 재확보(acquireRedirect)', /if \(!holdsLease\) continue;[\s\S]{0,1500}acquireRedirect\(cfg,/.test(loop));
 t('경로형 오류(/selectaccount/error)도 idp-error(interactive 보다 먼저)', idpState('https://xxx.accounts.ondemand.com/ui/selectaccount/error') === 'idp-error');
 // skip 상태에서 짧은 IDP_WAIT_MS(15초) 로 바로 포기하지 않고, 탭 상태를 재확인하며 대기하는 함수가 있어야.
 t('idp-interactive 라벨이 소스에 존재', /idp-interactive/.test(SRC));
@@ -92,6 +92,29 @@ t('isIdpBusy 로 interactive/inflight 둘 다 busy 판정', S._isIdpBusy
   && S._isIdpBusy('https://x.authentication.eu10.hana.ondemand.com/oauth/authorize?code=1') === true
   && S._isIdpBusy('https://itsm.services.sap/') === false);
 t('acquireRedirect 가 tab.url 의 idpState 로 분기(경쟁 가드)', /const _idp = idpState\(tab\.url \|\| ''\);/.test(SRC));
+
+console.log('[6] Codex 3차 — 오류 판정 정밀화(MEDIUM-4)');
+t('IdP /ui/error-handling 은 오류 아님(경로 조각 정확 매칭)', idpState('https://xxx.accounts.ondemand.com/ui/error-handling') !== 'idp-error');
+t('계정선택 + redirect_uri 값에 /error-handling → interactive 유지(최상위 파라미터만 오류로)',
+  idpState('https://accounts.sap.com/oauth/authorize?prompt=select_account&redirect_uri=' + encodeURIComponent('https://svc.example/error-handling')) === 'idp-interactive');
+t('saml2/error 경로 → idp-error', idpState('https://accounts.sap.com/saml2/error') === 'idp-error');
+t('error_code 파라미터 → idp-error', idpState('https://accounts.sap.com/oauth/authorize?error_code=1') === 'idp-error');
+
+console.log('[7] Codex 3차 — 대기 루프 안전장치(HIGH-1/2, MEDIUM-5)');
+const loop2 = (SRC.match(/async function waitForIdpSession\([\s\S]*?\n  \}/) || [''])[0];
+t('복구 리다이렉트는 최대 1회(MAX_RECOVERY_REDIRECTS)', /MAX_RECOVERY_REDIRECTS = 1/.test(SRC) && /recoveryRedirects >= MAX_RECOVERY_REDIRECTS/.test(loop2));
+t('서비스 화면에 SETTLE_MS 연속 머문 뒤에만 리다이렉트(콜백 보호)', /SETTLE_MS/.test(loop2) && /settledSince/.test(loop2));
+t('리다이렉트 직전 lease 소유 재확인(잃으면 프로브만)', /r === 'lease-lost'\) \{[\s\S]{0,80}holdsLease = false/.test(loop2) && /await stillHoldLease\(\)/.test(SRC.match(/async function acquireRedirect\([\s\S]*?\n  \}/)[0]));
+t('리다이렉트 직전 남은 시간 재확인', /if \(Date\.now\(\) >= hardDeadline\) break;/.test(loop2));
+
+console.log('[8] Codex 4차 — 리다이렉트 직전 최종 확인');
+const ar = (SRC.match(/async function acquireRedirect\([\s\S]*?\n  \}/) || [''])[0];
+t('acquireRedirect 가 tabs.update 직전에 마감 확인', /opts\.deadline[\s\S]{0,200}return 'no-redirect'[\s\S]{0,600}tabs\.update/.test(ar));
+t('acquireRedirect 가 tabs.update 직전에 lease 확인(lease-lost)', /opts\.requireLease[\s\S]{0,200}stillHoldLease\(\)[\s\S]{0,200}return 'lease-lost'[\s\S]{0,400}tabs\.update/.test(ar));
+const loop3 = (SRC.match(/async function waitForIdpSession\([\s\S]*?\n  \}/) || [''])[0];
+t('복구 횟수는 실제 redirected 일 때만 차감', /if \(r === 'redirected'\) \{[\s\S]{0,80}recoveryRedirects\+\+/.test(loop3) && !/recoveryRedirects\+\+;\s*const r = await acquireRedirect/.test(loop3));
+t('탭 상태 모름이면 settle 시계 리셋', /if \(url === null\) \{ settledSince = 0; continue; \}/.test(loop3));
+t('루프의 복구 리다이렉트도 마감·lease 를 acquireRedirect 안에서 확인', /acquireRedirect\(cfg, \{ deadline: hardDeadline, requireLease: true \}\)/.test(loop3));
 
 console.log(`\n결과: ${pass} pass, ${fail} fail`);
 process.exit(fail ? 1 : 0);

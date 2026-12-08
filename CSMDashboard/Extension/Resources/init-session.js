@@ -46,12 +46,27 @@
   //   idp-error  → redirect 로 복구 허용
   //   idp-interactive → 사람이 고르는 중, 탭 건드리지 말고 길게 대기
   //   idp-inflight → 자동 code 교환 중, 탭 건드리지 말고 짧게(곧 끝남) 대기
+  // 🔧 2026-12-08(Codex 3차 MEDIUM-4): 정규식으로 URL 전체를 훑으면 /ui/error-handling 이나
+  //   redirect_uri 값 안의 "/error…" 까지 오류로 잡혀 계정 선택 보호가 풀린다. URL 을 분해해
+  //   ① 경로 조각이 정확히 error/errors/oauth_error/login_error 이거나 saml2/error 이거나
+  //   ② 최상위 쿼리 파라미터에 error/error_code/error_description 이 있을 때만 "종료 오류".
+  //   URL 파서가 없는 환경이면 기존 정규식으로 폴백.
+  const TERMINAL_ERROR_SEGMENTS = new Set(['error', 'errors', 'oauth_error', 'login_error']);
+  const TERMINAL_ERROR_PARAMS = ['error', 'error_code', 'error_description'];
+  function isTerminalIdpError(url) {
+    let u = null;
+    try { if (typeof URL === 'function') u = new URL(url); } catch (_) { u = null; }
+    if (!u) return IDP_TERMINAL_ERROR_RE.test(url);
+    const segs = u.pathname.split('/').filter(Boolean).map((x) => x.toLowerCase());
+    if (segs.some((x) => TERMINAL_ERROR_SEGMENTS.has(x))) return true;
+    for (let i = 0; i + 1 < segs.length; i++) if (segs[i] === 'saml2' && segs[i + 1] === 'error') return true;
+    return TERMINAL_ERROR_PARAMS.some((k) => u.searchParams.has(k));
+  }
   function idpState(url) {
     if (!url || !IDP_RE.test(url)) return 'not-idp';
-    if (IDP_TERMINAL_ERROR_RE.test(url)) return 'idp-error';    // 종료된 오류(interactive 신호와 공존 가능) → 먼저 판정, redirect 복구
+    if (isTerminalIdpError(url)) return 'idp-error';             // 종료된 오류(interactive 신호와 공존 가능) → 먼저 판정, redirect 복구
     if (IDP_INTERACTIVE_RE.test(url)) return 'idp-interactive'; // 계정선택/동의/아이디입력 — 사람 대기
-    if (IDP_ERROR_RE.test(url)) return 'idp-error';     // 종료된 오류 → redirect 허용
-    return 'idp-inflight';                               // 진행 중(authorize/sso/login 등) → redirect 금지
+    return 'idp-inflight';                                        // 진행 중(authorize/sso/login 등) → redirect 금지
   }
   // IdP 에 머무는 상태(진행 중 or 사람 조작) — 둘 다 "활성 탭을 다시 건드리면 안 됨".
   function isIdpBusy(url) { const st = idpState(url); return st === 'idp-inflight' || st === 'idp-interactive'; }
@@ -221,35 +236,66 @@
     });
   }
   const _sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  // 락 획득 시도. 성공하면 true(= 내가 redirect 해도 됨), 실패하면 false(= 다른 인스턴스가 진행 중).
-  // 진짜 CAS 가 없으므로 (get→유효락이면 양보 / set(고유 nonce)→jitter 지연→재확인) 으로 수렴시킨다.
-  // 두 인스턴스가 거의 동시에 write 하면 나중에 쓴 쪽의 nonce 가 남아 그 쪽만 true, 다른 쪽은 false.
-  async function acquireRedirectLease() {
-    const now = Date.now();
-    const cur = (await _storageGet(REDIRECT_LEASE_KEY))[REDIRECT_LEASE_KEY];
-    if (cur && cur.owner && cur.ts && (now - cur.ts) < REDIRECT_LEASE_TTL_MS && cur.owner !== _instanceId) {
-      return false; // 다른 인스턴스가 유효 락 보유(만료 전) → 양보
-    }
-    const nonce = _instanceId + ':' + (++_leaseNonce) + ':' + Date.now() + ':' + Math.random().toString(36).slice(2);
-    await _storageSet({ [REDIRECT_LEASE_KEY]: { owner: _instanceId, nonce, ts: Date.now() } });
-    // 경합 창 축소: 짧은 랜덤 지연 후 재확인. 동시 write 가 있었다면 나중 write 가 이 값을 덮으므로
-    // nonce 가 내 것이 아니게 된다 → 그 경우 양보. (완전한 상호배제는 아니나 실사용 경합을 크게 줄임.)
-    await _sleep(10 + Math.floor(Math.random() * 40));
-    const after = (await _storageGet(REDIRECT_LEASE_KEY))[REDIRECT_LEASE_KEY];
-    const won = !!(after && after.nonce === nonce);
-    if (won) startLeaseHeartbeat();
-    return won;
+  // 🔧 2026-12-08(Codex 3차 HIGH-1/HIGH-3): lease 작업(획득·갱신·해제·소유확인)을 이 인스턴스 안에서
+  //   한 줄로 직렬화한다(_leaseOps). 그리고 "지금 내가 쥔 lease 의 nonce"(_myLeaseNonce)를 로컬에 둔다.
+  //   - 해제하면 _myLeaseNonce=null → 그 뒤 늦게 도착한 갱신은 아무 것도 쓰지 않는다(해제된 lease 부활 금지).
+  //   - 갱신/소유확인은 storage 의 nonce 가 내 nonce 와 같을 때만 성공 → 다른 인스턴스가 인계했으면
+  //     즉시 권한 상실(늦은 갱신이 상대 lease 를 덮지 않음, 상실 후 리다이렉트 금지).
+  //   인스턴스 간 완전한 상호배제는 storage 에 CAS 가 없어 불가 — 살아 있는 보유자가 2초마다 갱신하는 한
+  //   인계(8초 stale) 자체가 일어나지 않으므로 실사용 경합은 보유자가 장시간 멈춘 경우로 한정된다.
+  let _myLeaseNonce = null;
+  let _leaseOps = Promise.resolve();
+  function _withLeaseLock(fn) {
+    const run = _leaseOps.then(fn, fn);
+    _leaseOps = run.then(() => {}, () => {});
+    return run;
   }
-  // 하트비트: 내가 보유 중일 때만 ts 갱신(남의 lease 는 절대 건드리지 않음). popup 이 죽으면 interval 도
-  //   같이 죽어 갱신이 멈추고 → LEASE_STALE_MS 뒤 다른 인스턴스가 인계.
-  async function renewRedirectLease() {
-    const cur = (await _storageGet(REDIRECT_LEASE_KEY))[REDIRECT_LEASE_KEY];
-    if (cur && cur.owner === _instanceId) {
-      await _storageSet({ [REDIRECT_LEASE_KEY]: Object.assign({}, cur, { ts: Date.now() }) });
-      return true;
-    }
-    stopLeaseHeartbeat(); // 이미 뺏겼거나 해제됨 → 갱신 중단
-    return false;
+  // stale 판정: 마지막 갱신 후 LEASE_STALE_MS 경과, 또는 시각이 미래(시계 역행 — 영원히 양보하지 않게).
+  function _leaseIsLive(cur, now) {
+    if (!cur || !cur.owner || !cur.ts) return false;
+    const age = now - cur.ts;
+    if (age < -1000) return false; // 미래 시각 → stale
+    return age < LEASE_STALE_MS;
+  }
+  // 락 획득 시도. 성공하면 true(= 내가 redirect 해도 됨), 실패하면 false(= 다른 인스턴스가 진행 중).
+  // 진짜 CAS 가 없으므로 (get→살아있는 남의 락이면 양보 / set(고유 nonce)→jitter 지연→재확인) 으로 수렴.
+  function acquireRedirectLease() {
+    return _withLeaseLock(async () => {
+      const cur = (await _storageGet(REDIRECT_LEASE_KEY))[REDIRECT_LEASE_KEY];
+      if (_leaseIsLive(cur, Date.now()) && cur.owner !== _instanceId) return false;
+      const nonce = _instanceId + ':' + (++_leaseNonce) + ':' + Date.now() + ':' + Math.random().toString(36).slice(2);
+      await _storageSet({ [REDIRECT_LEASE_KEY]: { owner: _instanceId, nonce, ts: Date.now() } });
+      await _sleep(10 + Math.floor(Math.random() * 40));
+      const after = (await _storageGet(REDIRECT_LEASE_KEY))[REDIRECT_LEASE_KEY];
+      const won = !!(after && after.nonce === nonce);
+      if (won) { _myLeaseNonce = nonce; startLeaseHeartbeat(); }
+      return won;
+    });
+  }
+  // 하트비트 갱신: 내 nonce 가 아직 storage 에 있을 때만 ts 갱신. 아니면 권한 상실 처리.
+  function renewRedirectLease() {
+    return _withLeaseLock(async () => {
+      if (!_myLeaseNonce) { stopLeaseHeartbeat(); return false; }
+      const cur = (await _storageGet(REDIRECT_LEASE_KEY))[REDIRECT_LEASE_KEY];
+      if (cur && cur.nonce === _myLeaseNonce) {
+        await _storageSet({ [REDIRECT_LEASE_KEY]: Object.assign({}, cur, { ts: Date.now() }) });
+        return true;
+      }
+      _myLeaseNonce = null; // 인계당함/외부 해제 → 권한 상실
+      stopLeaseHeartbeat();
+      return false;
+    });
+  }
+  // 리다이렉트 직전 소유 확인(HIGH-1). 잃었으면 false → 호출부는 프로브만.
+  function stillHoldLease() {
+    return _withLeaseLock(async () => {
+      if (!_myLeaseNonce) return false;
+      const cur = (await _storageGet(REDIRECT_LEASE_KEY))[REDIRECT_LEASE_KEY];
+      if (cur && cur.nonce === _myLeaseNonce) return true;
+      _myLeaseNonce = null;
+      stopLeaseHeartbeat();
+      return false;
+    });
   }
   function startLeaseHeartbeat() {
     stopLeaseHeartbeat();
@@ -258,10 +304,17 @@
   function stopLeaseHeartbeat() {
     if (_leaseHeartbeat) { clearInterval(_leaseHeartbeat); _leaseHeartbeat = null; }
   }
-  async function releaseRedirectLease() {
+  // 해제: 하트비트를 먼저 끄고, 직렬 큐에서(진행 중이던 갱신이 끝난 뒤) 내 nonce 일 때만 지운다.
+  function releaseRedirectLease() {
     stopLeaseHeartbeat();
-    const cur = (await _storageGet(REDIRECT_LEASE_KEY))[REDIRECT_LEASE_KEY];
-    if (cur && cur.owner === _instanceId) await _storageRemove(REDIRECT_LEASE_KEY);
+    return _withLeaseLock(async () => {
+      stopLeaseHeartbeat();   // 큐 앞의 획득이 방금 하트비트를 켰을 수 있다(Codex 4차 LOW) → 여기서도 끈다
+      const mine = _myLeaseNonce;
+      _myLeaseNonce = null;
+      if (!mine) return;
+      const cur = (await _storageGet(REDIRECT_LEASE_KEY))[REDIRECT_LEASE_KEY];
+      if (cur && cur.nonce === mine) await _storageRemove(REDIRECT_LEASE_KEY);
+    });
   }
   // 컨텍스트 소멸(popup 닫힘) 시 자기 락을 흘리지 않도록 해제. storage 는 공유라 남으면 TTL 까지
   // 다른 인스턴스가 양보하게 되므로, 가능한 즉시 푼다. (best-effort — pagehide 가 비동기 완료를 보장
@@ -363,7 +416,10 @@
   // 반환: 'redirected'(실제 redirect함) | 'skip-idp'(OAuth 진행중이라 생략) | 'no-redirect'(탭없음/실패).
   // 이 구분이 중요한 이유: redirect를 실제로 걸지 않았으면 폴링해도 새 쿠키가 들어올 길이 없어
   // 90초 폴링은 sys_user(401)만 난사하는 헛짓이 된다. 호출부(ensureSession)가 이에 맞춰 폴링을 조절.
-  async function acquireRedirect(cfg) {
+  // opts.deadline: 이 시각이 지났으면 내비게이션하지 않음(Codex 4차: 느린 tabs.query 후 마감 넘긴 리다이렉트 금지)
+  // opts.requireLease: tabs.update 직전에 lease 가 아직 내 것인지 확인. 잃었으면 'lease-lost'
+  //   (Codex 4차 HIGH: 확인과 update 사이 tabs.query 동안 인계당해도 리다이렉트되던 문제).
+  async function acquireRedirect(cfg, opts = {}) {
     console.log('[CSMSession][DIAG] acquireRedirect 진입 ' + cfg.key + ', loginUrl=' + cfg.loginUrl);
     let tab;
     try {
@@ -394,6 +450,20 @@
       report(cfg.key, 'skip-idp');
       return 'skip-idp';
     }
+    // ── 내비게이션 직전 최종 확인 ──
+    if (opts.deadline && Date.now() >= opts.deadline) {
+      console.log('[CSMSession] ' + cfg.key + ': 대기 마감 지남 - redirect 생략');
+      return 'no-redirect';
+    }
+    if (opts.requireLease) {
+      let mine = false;
+      try { mine = await stillHoldLease(); } catch (_) { mine = false; }
+      if (!mine) {
+        console.log('[CSMSession] ' + cfg.key + ': lease 를 다른 인스턴스가 인계 - redirect 생략(프로브만)');
+        return 'lease-lost';
+      }
+      if (opts.deadline && Date.now() >= opts.deadline) return 'no-redirect';
+    }
     try {
       report(cfg.key, 'redirecting');
       await browserAPI.tabs.update(tab.id, { url: cfg.loginUrl });
@@ -419,16 +489,22 @@
     });
   }
 
-  // 🔧 2026-12-08(재설계): IdP 대기를 "유예/left-idp/중첩 재확보" 없이 단일 90초 루프로 한다.
-  //   매 tick(0.5초) 현재 탭 상태로 재평가 → 가장자리 사례(늦은 이탈/유예 못 채움/lease 중첩 대기/오류경로
-  //   가림)를 구조적으로 제거. hardDeadline(90초) 하나만 쓴다.
-  //   lease 를 들고 있으면(holdsLease) 탭이 "복구 가능 상태"(서비스 도메인 or 종료 오류)로 오고 세션이 아직
-  //   안 잡혔을 때 그 자리에서 1회 redirect(내 로그인 루트로) → 다른 시스템 chooser 완료 후 내 확보가
-  //   멈추던 문제(MEDIUM-4)도 같은 루프에서 처리. redirect 는 "직전에 걸지 않았을 때"만(중복 방지).
-  //   tabs.query 실패(url=null, 모름)는 아무 것도 안 하고 다음 tick — 세션 valid / hardDeadline 으로만 종료.
+  // 🔧 2026-12-08(재설계 + Codex 3차): IdP 대기를 단일 90초 루프로 한다. 매 tick(0.5초) 현재 탭 상태로 재평가.
+  //   - 계정 선택/자동 진행(idp-interactive/inflight) 중엔 탭을 절대 건드리지 않는다.
+  //   - 탭이 IdP 를 벗어났는데 세션이 아직 없으면, 그건 대개 "서비스로 돌아오는 OAuth 콜백 중"이다.
+  //     여기서 바로 리다이렉트하면 일회용 code 를 깨뜨린다(Codex HIGH-2: 1초 간격 4회 재리다이렉트 재현).
+  //     → 서비스 화면에 SETTLE_MS(3초) 연속 머물러도 세션이 안 잡힐 때만, 그리고 딱 한 번만 복구 리다이렉트.
+  //       종료 오류(idp-error)는 콜백이 아니므로 settle 없이 바로 복구.
+  //   - 복구 리다이렉트를 한 번 걸었으면 이후엔 프로브만(다시 건드리지 않음).
+  //   - 리다이렉트 직전마다 lease 소유를 재확인(HIGH-1: 인계당한 뒤 리다이렉트 금지)하고 남은 시간도
+  //     재확인(MEDIUM-5: deadline 직전 마지막 리다이렉트 금지).
+  //   - tabs.query 실패(url=null, 모름)는 판단 보류.
+  const SETTLE_MS = 3000;
+  const MAX_RECOVERY_REDIRECTS = 1;
   async function waitForIdpSession(cfg, key, holdsLease) {
     const hardDeadline = Date.now() + SESSION_TIMEOUT_MS;
-    let lastRedirectAt = 0;
+    let recoveryRedirects = 0;
+    let settledSince = 0; // 탭이 IdP 밖(서비스)에 연속으로 머문 시작 시각
     while (Date.now() < hardDeadline) {
       await _sleep(POLL_INTERVAL_MS);
       let res; try { res = await cfg.probe(cfg); } catch (_) { res = { state: 'invalid' }; }
@@ -437,23 +513,30 @@
       let url = null; // null = tabs.query 실패(모름)
       try { const tabs = await browserAPI.tabs.query({ active: true, currentWindow: true }); url = (tabs && tabs[0] && tabs[0].url) || ''; }
       catch (_) { url = null; }
-      if (url === null) continue;                 // 모름 → 판단 보류, 다음 tick
+      if (url === null) { settledSince = 0; continue; } // 모름 → 판단 보류 + 연속 settle 무효(Codex 4차)
       const st = idpState(url);
       if (st === 'idp-interactive' || st === 'idp-inflight') {
-        // 사람이 고르는 중 or 자동 교환 중 → 탭 절대 건드리지 않고 계속 대기.
+        settledSince = 0;                         // 아직 IdP → 콜백 대기 시계 리셋
         if (st === 'idp-interactive') report(key, 'account-select');
         continue;
       }
-      // 여기 도달 = IdP 아님(서비스/탭없음) 또는 종료 오류. 세션은 아직 invalid.
-      //   lease 보유 시 "내 로그인 루트로" 1회 redirect 해 내 세션을 확보(또는 오류 복구).
-      //   lease 없으면(다른 인스턴스가 주도) 재확인만 하며 대기 — 공유 쿠키로 곧 valid 될 수 있다.
-      if (!holdsLease) continue;
-      const now = Date.now();
-      if (now - lastRedirectAt < POLL_INTERVAL_MS * 2) continue; // 방금 걸었으면 결과 먼저 기다림(중복 방지)
-      const r = await acquireRedirect(cfg);
-      lastRedirectAt = Date.now();
-      if (r === 'redirected') report(key, 'waiting');
-      // redirected/skip-idp-*/no-redirect 무엇이든 루프가 다음 tick 에 재평가하므로 별도 분기 불필요.
+      // 여기 = IdP 밖(서비스/탭없음) 또는 종료 오류. 세션은 아직 invalid.
+      if (!holdsLease) continue;                         // 다른 인스턴스 주도 → 공유 쿠키로 곧 valid 될 수 있어 프로브만
+      if (recoveryRedirects >= MAX_RECOVERY_REDIRECTS) continue; // 이미 한 번 걸었음 → 프로브만
+      if (st !== 'idp-error') {
+        if (!settledSince) settledSince = Date.now();
+        if (Date.now() - settledSince < SETTLE_MS) continue;   // 콜백이 끝날 시간을 준다
+      }
+      if (Date.now() >= hardDeadline) break;                   // 남은 시간 재확인(마지막 순간 리다이렉트 금지)
+      // 마감·lease 최종 확인은 acquireRedirect 안, tabs.update 바로 앞에서 한다(그 사이 tabs.query 가 끼므로).
+      const r = await acquireRedirect(cfg, { deadline: hardDeadline, requireLease: true });
+      if (r === 'redirected') {
+        recoveryRedirects++;                                   // 실제로 건 경우만 기회 차감(Codex 4차)
+        report(key, 'waiting');
+      } else if (r === 'lease-lost') {
+        holdsLease = false;                                    // 인계당함 → 이후 프로브만
+      }
+      settledSince = 0;
     }
     return false;
   }
@@ -536,8 +619,8 @@
             try { got = await acquireRedirectLease(); } catch (_) { got = false; }
             if (got) {
               try {
-                const r2 = await acquireRedirect(cfg);
-                if (r2 === 'redirected') return await pollUntilValid(cfg, Date.now() + SESSION_TIMEOUT_MS);
+                const r2 = await acquireRedirect(cfg, { requireLease: true });
+                if (r2 === 'redirected' || r2 === 'lease-lost') return await pollUntilValid(cfg, Date.now() + SESSION_TIMEOUT_MS);
                 if (r2 === 'skip-idp-interactive' || r2 === 'skip-idp') return await waitForIdpSession(cfg, key, true);
                 return false;
               } finally { try { await releaseRedirectLease(); } catch (_) {} }
@@ -547,9 +630,11 @@
           return false;
         }
         try {
-          const r = await acquireRedirect(cfg);
+          const r = await acquireRedirect(cfg, { requireLease: true });
           // redirect를 실제로 건 경우에만 SSO 완료를 길게(90초) 기다린다.
           if (r === 'redirected') { report(key, 'waiting'); return await pollUntilValid(cfg, Date.now() + SESSION_TIMEOUT_MS); }
+          // 직전에 lease 를 인계당함 → 다른 인스턴스가 로그인을 주도. 탭은 건드리지 않고 공유 쿠키로 세션을 기다린다.
+          if (r === 'lease-lost') { report(key, 'waiting'); return await pollUntilValid(cfg, Date.now() + SESSION_TIMEOUT_MS); }
           // 🔧 2026-12-08: IdP 생략(계정 선택=사람 대기 / 자동 진행 중) 모두 단일 루프 waitForIdpSession 으로 —
           //   매 tick 탭 상태로 재평가(90초 상한), 탭이 IdP 떠났는데 세션 미확보면 lease 보유 시 그 자리에서 재확보.
           if (r === 'skip-idp-interactive') { report(key, 'account-select'); return await waitForIdpSession(cfg, key, true); }
@@ -595,6 +680,8 @@
     _acquireRedirectLease: acquireRedirectLease, // #1 테스트용
     _releaseRedirectLease: releaseRedirectLease, // #1 테스트용
     _renewRedirectLease: renewRedirectLease,     // 🔧 2026-12-08 하트비트 테스트용
+    _stillHoldLease: stillHoldLease,             // 🔧 2026-12-08 소유 확인 테스트용
+    _heartbeatActive: () => !!_leaseHeartbeat,   // 🔧 2026-12-08 하트비트 잔존 테스트용
     _LEASE_STALE_MS: LEASE_STALE_MS,
     _LEASE_HEARTBEAT_MS: LEASE_HEARTBEAT_MS,
     _instanceId,                     // #1 테스트용: 인스턴스 식별

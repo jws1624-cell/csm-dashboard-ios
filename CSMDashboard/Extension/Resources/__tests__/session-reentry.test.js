@@ -36,7 +36,7 @@ function loadSession(opts = {}) {
     browser: browserAPI,
     chrome: browserAPI,
     fetch: opts.fetch || (async () => ({ status: 200, type: 'basic', text: async () => '', headers: { get: () => 'application/json' }, url: '' })),
-    setTimeout, clearTimeout, console,
+    setTimeout, clearTimeout, console, URL,
     // lease 하트비트용. 테스트가 끝나도 프로세스를 붙잡지 않게 unref.
     setInterval: (f, ms) => { const h = setInterval(f, ms); if (h && h.unref) h.unref(); return h; }, clearInterval,
     AbortController: typeof AbortController !== 'undefined' ? AbortController : undefined,
@@ -186,6 +186,111 @@ async function test(name, fn) { await fn(); pass++; console.log('  ✓', name); 
     const a = loadSession({ store });
     await a.S._renewRedirectLease();
     assert.strictEqual(store._csmRedirectLease.ts, old, '소유자 아니면 갱신 금지');
+  });
+  // Codex 3차(HIGH-3): 늦게 끝난 갱신이 해제된 lease 를 되살리면 안 된다.
+  await test('해제와 갱신이 겹쳐도 해제된 lease 가 되살아나지 않음', async () => {
+    const store = {};
+    const a = loadSession({ store });
+    assert.strictEqual(await a.S._acquireRedirectLease(), true);
+    await Promise.all([a.S._releaseRedirectLease(), a.S._renewRedirectLease()]);
+    assert.strictEqual(store._csmRedirectLease, undefined, '해제 후 lease 없음');
+    await a.S._renewRedirectLease();
+    assert.strictEqual(store._csmRedirectLease, undefined, '해제 뒤 갱신은 아무 것도 쓰지 않음');
+  });
+  // Codex 3차(HIGH-1): 다른 인스턴스가 인계하면 이전 보유자는 즉시 권한 상실.
+  await test('인계당한 보유자는 stillHoldLease=false, 갱신해도 상대 lease 안 덮음', async () => {
+    const store = {};
+    const a = loadSession({ store });
+    assert.strictEqual(await a.S._acquireRedirectLease(), true);
+    assert.strictEqual(await a.S._stillHoldLease(), true, '보유 중');
+    store._csmRedirectLease.ts = Date.now() - 9000;           // a 가 멈춰 8초+ 갱신 없음
+    const b = loadSession({ store });
+    assert.strictEqual(await b.S._acquireRedirectLease(), true, 'b 인계');
+    const bNonce = store._csmRedirectLease.nonce;
+    assert.strictEqual(await a.S._stillHoldLease(), false, 'a 는 권한 상실');
+    await a.S._renewRedirectLease();
+    assert.strictEqual(store._csmRedirectLease.nonce, bNonce, 'a 의 늦은 갱신이 b 를 덮지 않음');
+  });
+  // Codex 3차(LOW): 시계가 뒤로 가 lease 시각이 미래면 영원히 양보하지 않게 stale 처리.
+  await test('미래 시각 lease(시계 역행)는 stale 로 인계', async () => {
+    const store = { _csmRedirectLease: { owner: 'inst-x', nonce: 'x:1', ts: Date.now() + 60000 } };
+    const b = loadSession({ store });
+    assert.strictEqual(await b.S._acquireRedirectLease(), true);
+  });
+  // Codex 3차 HIGH-2 실동작: 계정 선택 후 서비스(콜백)로 돌아왔는데 세션이 몇 초 늦게 잡히는 경우,
+  //   콜백 도중 반복 리다이렉트로 OAuth code 를 깨뜨리면 안 된다 → 3초 settle 후 1회만.
+  await test('콜백 중 세션 지연: 복구 리다이렉트는 settle(3초) 뒤 1회만 (실동작, ~6초)', async () => {
+    const t0 = Date.now();
+    const updates = [];
+    const { S } = loadSession({
+      tabsQuery: async () => [{ id: 1, url: (Date.now() - t0 < 1000)
+        ? 'https://xxx.accounts.ondemand.com/ui/login/selectaccount'   // 처음 1초: 계정 선택 중
+        : 'https://itsm.services.sap/navpage.do' }],                  // 이후: 서비스로 복귀(콜백)
+      tabsUpdate: async (id, o) => { updates.push(Date.now() - t0); },
+    });
+    S.registerSystem({ key: 'tcb', loginUrl: 'https://itsm.services.sap/', needsToken: false,
+      ssoDomainsRe: S.makeSsoDomainsRe(['itsm\\.services\\.sap']),
+      probe: async () => ({ state: (Date.now() - t0 > 6000) ? 'valid' : 'invalid' }) });
+    const ok = await S.ensureSession('tcb');
+    assert.strictEqual(ok, true, '결국 세션 확보');
+    assert.strictEqual(updates.length, 1, '리다이렉트 정확히 1회 (반복 금지): ' + JSON.stringify(updates));
+    assert.ok(updates[0] >= 1000 + 2900, '서비스 복귀(1초) 후 3초 settle 뒤에만: ' + updates[0]);
+  });
+  // Codex 3차 HIGH-1 실동작: 기다리는 동안 다른 인스턴스가 lease 를 인계하면 이전 보유자는 리다이렉트 금지.
+  await test('대기 중 lease 를 인계당하면 리다이렉트 0회 (실동작, ~6초)', async () => {
+    const t0 = Date.now();
+    const updates = [];
+    const store = {};
+    const { S } = loadSession({
+      store,
+      tabsQuery: async () => [{ id: 1, url: (Date.now() - t0 < 1000)
+        ? 'https://xxx.accounts.ondemand.com/ui/login/selectaccount'
+        : 'https://itsm.services.sap/navpage.do' }],
+      tabsUpdate: async () => { updates.push(Date.now() - t0); },
+    });
+    S.registerSystem({ key: 'tlost', loginUrl: 'https://itsm.services.sap/', needsToken: false,
+      ssoDomainsRe: S.makeSsoDomainsRe(['itsm\\.services\\.sap']),
+      probe: async () => ({ state: (Date.now() - t0 > 6000) ? 'valid' : 'invalid' }) });
+    // 1.5초 시점에 다른 인스턴스가 lease 를 차지(살아 있는 새 보유자)
+    setTimeout(() => { store._csmRedirectLease = { owner: 'inst-other', nonce: 'other:1', ts: Date.now() }; }, 1500).unref();
+    const keepAlive = setInterval(() => { if (store._csmRedirectLease && store._csmRedirectLease.owner === 'inst-other') store._csmRedirectLease.ts = Date.now(); }, 500);
+    keepAlive.unref();
+    const ok = await S.ensureSession('tlost');
+    clearInterval(keepAlive);
+    assert.strictEqual(ok, true);
+    assert.strictEqual(updates.length, 0, '권한 잃은 뒤 리다이렉트 금지: ' + JSON.stringify(updates));
+    assert.strictEqual(store._csmRedirectLease.owner, 'inst-other', '상대 lease 를 덮거나 지우지 않음');
+  });
+  // Codex 4차 HIGH: lease 확인 뒤 tabs.query 가 끼어 있는 동안 권한을 잃으면, 리다이렉트를 걸면 안 된다.
+  await test('tabs.query 도중 lease 를 잃으면 리다이렉트 0회, 프로브만으로 대기 (실동작)', async () => {
+    const t0 = Date.now();
+    const updates = [];
+    const store = {};
+    const { S } = loadSession({
+      store,
+      tabsQuery: async () => {
+        // 탭 조회 순간 다른 인스턴스가 살아 있는 lease 로 인계
+        store._csmRedirectLease = { owner: 'inst-other', nonce: 'other:9', ts: Date.now() };
+        return [{ id: 1, url: 'https://itsm.services.sap/' }];
+      },
+      tabsUpdate: async () => { updates.push(Date.now() - t0); },
+    });
+    S.registerSystem({ key: 'tq', loginUrl: 'https://itsm.services.sap/', needsToken: false,
+      ssoDomainsRe: S.makeSsoDomainsRe(['itsm\\.services\\.sap']),
+      probe: async () => ({ state: (Date.now() - t0 > 2000) ? 'valid' : 'invalid' }) });
+    const ok = await S.ensureSession('tq');
+    assert.strictEqual(updates.length, 0, '권한 상실 후 리다이렉트 금지: ' + JSON.stringify(updates));
+    assert.strictEqual(ok, true, '리다이렉트 없이 프로브로 세션 확보(상대 인스턴스가 로그인)');
+    assert.strictEqual(store._csmRedirectLease.owner, 'inst-other', '상대 lease 보존');
+  });
+  // Codex 4차 LOW: 획득 도중 해제해도 하트비트 타이머가 남지 않는다.
+  await test('획득과 해제가 겹쳐도 lease 와 하트비트가 남지 않음', async () => {
+    const store = {};
+    const a = loadSession({ store });
+    await Promise.all([a.S._acquireRedirectLease(), a.S._releaseRedirectLease()]);
+    // 추가 해제 없이 곧바로 확인해야 "큐 안의 해제가 하트비트를 끈다"는 수정이 실제로 검증된다(Codex 4차 LOW).
+    assert.strictEqual(store._csmRedirectLease, undefined, '겹친 해제로 lease 제거');
+    assert.strictEqual(a.S._heartbeatActive(), false, '겹친 해제만으로 하트비트 꺼짐');
   });
   await test('pagehide 리스너 등록됨 (컨텍스트 소멸 시 lease 해제)', () => {
     const { listeners } = loadSession();
