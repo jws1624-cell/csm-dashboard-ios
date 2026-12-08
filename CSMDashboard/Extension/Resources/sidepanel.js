@@ -556,8 +556,10 @@ const STRINGS_X = {
     noResponse: '응답 없음({s}초) — 탭을 다시 눌러 재시도하세요.', seconds: '{s}초', serverSlow: '(서버 응답 지연)',
     loadContract: '계약 정보 로딩 중', loadCacv: 'cACV 정보 로딩 중', loadAi360: 'AI360 정보 로딩 중',
     loadDowntime: 'Downtime 정보 로딩 중', loadConsumption: '사용량 정보 로딩 중', loadReport: 'Report 데이터 수집 중',
+    dtTotal: '총 이벤트', dtSla: 'SLA 관련', dtAll: '전체', dtNone: 'Downtime 이벤트 없음 ({p})', dtSort: '이벤트 {n}건 (행 {r}) · 시작 시각 내림차순 (GMT)', dtPeriod: '기간: 최근 {p} ({from}~)', dtChipHint: '클릭: {label}만 필터 (재클릭 해제)', dtCopyTitle: '현재 표시된 테이블을 클립보드에 복사 (TSV)', dtSpcTitle: 'SPC 공지 상세 (SPC 인증 필요)', dtTruncated: '⚠ 이벤트가 많아 최근 {r}행까지만 표시합니다', dtYear: '1년',
     downtimeFailed: 'Downtime 조회 실패', retryTabHint: '탭을 다시 누르면 재조회합니다.',
     errOne360Timeout: 'ONE360 응답 없음({s}초) — 서버 지연. 잠시 후 다시 시도하세요.', errItsmTimeout: 'ITSM 응답 없음({s}초)',
+errItsmSession: 'ITSM 세션 확보 실패 — Chrome 에서 SAP SSO 로그인 상태를 확인하세요.', errItsm403: 'ITSM 403 — 권한 없음(ACL 확인 필요).', errItsmExpired: 'ITSM 세션 만료', errOne360Session: 'ONE360 세션 없음 — Chrome 에서 one360.for.sap 에 SSO 로그인 후 다시 시도하세요.', errOne360Sso: 'ONE360 SSO 실패', errOne360SsoTimeout: 'ONE360 SSO 타임아웃(30초)', errOne360SsoClosed: 'ONE360 SSO 탭이 닫혔습니다', errOne360Cooldown: 'ONE360 SSO 재시도 대기({s}초) — 잠시 후 다시 시도하세요.', errOne360Net: 'ONE360 네트워크 오류', errOne360Parse: 'ONE360 응답 해석 실패',
     errOne360Login: 'ONE360 로그인 필요 — one360.for.sap 에 SSO 로그인 후 다시 시도하세요.', errorPrefix: '오류',
   },
   en: {
@@ -580,8 +582,10 @@ const STRINGS_X = {
     noResponse: 'No response ({s}s) — click the tab again to retry.', seconds: '{s}s', serverSlow: '(server slow)',
     loadContract: 'Loading contracts', loadCacv: 'Loading cACV', loadAi360: 'Loading AI360',
     loadDowntime: 'Loading downtime', loadConsumption: 'Loading consumption', loadReport: 'Collecting report data',
+    dtTotal: 'Total events', dtSla: 'SLA relevant', dtAll: 'All', dtNone: 'No downtime events ({p})', dtSort: '{n} events ({r} rows) · start time descending (GMT)', dtPeriod: 'Period: last {p} (from {from})', dtChipHint: 'Click: filter by {label} (click again to clear)', dtCopyTitle: 'Copy the displayed table to clipboard (TSV)', dtSpcTitle: 'SPC notification details (SPC login required)', dtTruncated: '⚠ Too many events — showing the latest {r} rows only', dtYear: '1 year',
     downtimeFailed: 'Downtime query failed', retryTabHint: 'Click the tab again to retry.',
     errOne360Timeout: 'ONE360 no response ({s}s) — server delay. Please retry shortly.', errItsmTimeout: 'ITSM no response ({s}s)',
+errItsmSession: 'Could not establish an ITSM session — check your SAP SSO login in Chrome.', errItsm403: 'ITSM 403 — no permission (check ACL).', errItsmExpired: 'ITSM session expired', errOne360Session: 'No ONE360 session — sign in to one360.for.sap via SSO in Chrome and retry.', errOne360Sso: 'ONE360 SSO failed', errOne360SsoTimeout: 'ONE360 SSO timed out (30s)', errOne360SsoClosed: 'The ONE360 SSO tab was closed', errOne360Cooldown: 'ONE360 SSO retry cooldown ({s}s) — please try again shortly.', errOne360Net: 'ONE360 network error', errOne360Parse: 'Could not parse the ONE360 response',
     errOne360Login: 'ONE360 login required — sign in to one360.for.sap via SSO and retry.', errorPrefix: 'Error',
   },
   ja: {
@@ -604,8 +608,10 @@ const STRINGS_X = {
     noResponse: '応答なし({s}秒) — タブを再度押して再試行してください。', seconds: '{s}秒', serverSlow: '(サーバー応答遅延)',
     loadContract: '契約情報を読み込み中', loadCacv: 'cACV情報を読み込み中', loadAi360: 'AI360情報を読み込み中',
     loadDowntime: 'Downtime情報を読み込み中', loadConsumption: '使用量情報を読み込み中', loadReport: 'Reportデータ収集中',
+    dtTotal: 'イベント合計', dtSla: 'SLA対象', dtAll: 'すべて', dtNone: 'Downtimeイベントなし（{p}）', dtSort: 'イベント {n}件（{r}行）· 開始時刻の降順 (GMT)', dtPeriod: '期間: 直近{p}（{from}〜）', dtChipHint: 'クリック: {label}のみ絞り込み（再クリックで解除）', dtCopyTitle: '表示中の表をクリップボードにコピー (TSV)', dtSpcTitle: 'SPC通知の詳細（SPC認証が必要）', dtTruncated: '⚠ イベントが多いため直近{r}行のみ表示しています', dtYear: '1年',
     downtimeFailed: 'Downtimeの取得に失敗', retryTabHint: 'タブを再度押すと再取得します。',
     errOne360Timeout: 'ONE360 応答なし({s}秒) — サーバー遅延。しばらくして再試行してください。', errItsmTimeout: 'ITSM 応答なし({s}秒)',
+errItsmSession: 'ITSM セッションを確保できません — Chrome で SAP SSO のログイン状態を確認してください。', errItsm403: 'ITSM 403 — 権限がありません（ACL を確認してください）。', errItsmExpired: 'ITSM セッションの有効期限切れ', errOne360Session: 'ONE360 セッションなし — Chrome で one360.for.sap に SSO ログイン後に再試行してください。', errOne360Sso: 'ONE360 SSO に失敗', errOne360SsoTimeout: 'ONE360 SSO タイムアウト（30秒）', errOne360SsoClosed: 'ONE360 SSO タブが閉じられました', errOne360Cooldown: 'ONE360 SSO 再試行待ち（{s}秒）— しばらくしてから再試行してください。', errOne360Net: 'ONE360 ネットワークエラー', errOne360Parse: 'ONE360 応答の解析に失敗',
     errOne360Login: 'ONE360 ログインが必要 — one360.for.sap に SSO ログイン後に再試行してください。', errorPrefix: 'エラー',
   },
   zh: {
@@ -628,8 +634,10 @@ const STRINGS_X = {
     noResponse: '无响应({s}秒) — 请再次点击标签重试。', seconds: '{s}秒', serverSlow: '(服务器响应缓慢)',
     loadContract: '正在加载合同', loadCacv: '正在加载cACV', loadAi360: '正在加载AI360',
     loadDowntime: '正在加载Downtime', loadConsumption: '正在加载使用量', loadReport: '正在收集Report数据',
+    dtTotal: '事件总数', dtSla: 'SLA 相关', dtAll: '全部', dtNone: '无 Downtime 事件（{p}）', dtSort: '事件 {n} 件（{r} 行）· 按开始时间降序 (GMT)', dtPeriod: '期间：最近{p}（{from} 起）', dtChipHint: '点击：仅筛选 {label}（再次点击取消）', dtCopyTitle: '将当前表格复制到剪贴板 (TSV)', dtSpcTitle: 'SPC 通知详情（需 SPC 认证）', dtTruncated: '⚠ 事件过多，仅显示最近 {r} 行', dtYear: '1年',
     downtimeFailed: 'Downtime 查询失败', retryTabHint: '再次点击标签重新查询。',
     errOne360Timeout: 'ONE360 无响应({s}秒) — 服务器延迟，请稍后重试。', errItsmTimeout: 'ITSM 无响应({s}秒)',
+errItsmSession: '无法建立 ITSM 会话 — 请在 Chrome 中确认 SAP SSO 登录状态。', errItsm403: 'ITSM 403 — 无权限（请检查 ACL）。', errItsmExpired: 'ITSM 会话已过期', errOne360Session: '无 ONE360 会话 — 请在 Chrome 中通过 SSO 登录 one360.for.sap 后重试。', errOne360Sso: 'ONE360 SSO 失败', errOne360SsoTimeout: 'ONE360 SSO 超时（30秒）', errOne360SsoClosed: 'ONE360 SSO 标签页已关闭', errOne360Cooldown: 'ONE360 SSO 重试冷却（{s}秒）— 请稍后重试。', errOne360Net: 'ONE360 网络错误', errOne360Parse: '无法解析 ONE360 响应',
     errOne360Login: '需要登录 ONE360 — 请通过 SSO 登录 one360.for.sap 后重试。', errorPrefix: '错误',
   },
 };
@@ -647,6 +655,19 @@ function localizeError(msg) {
   if ((r = m.match(/ONE360[^\n]*응답 없음\((\d+)초\)|응답 없음\((\d+)초\) — 서버 지연/))) return tf('errOne360Timeout', { s: r[1] || r[2] });
   if ((r = m.match(/응답 없음\((\d+)초\)/))) return tf('noResponse', { s: r[1] });
   if (/ONE360 로그인 필요/.test(m)) return t('errOne360Login');
+  // 🔧 2026-12-09: background 한국어 오류 전부 언어 설정 따라가게(가이드 캡처 중 영어 UI 에 한국어 ITSM 오류 노출 발견).
+  //   매칭된 구간만 치환 — 앞 접두어("LG Innotek Co., Ltd.: ")·뒤 원인 메시지는 보존.
+  const sub = (re, key, vars) => m.replace(re, vars ? tf(key, vars) : t(key));
+  if (/ITSM 세션 확보 실패[^\n]*/.test(m)) return sub(/ITSM 세션 확보 실패[^\n]*/, 'errItsmSession');
+  if (/ITSM 403 — 권한 없음[^\n]*/.test(m)) return sub(/ITSM 403 — 권한 없음[^\n]*/, 'errItsm403');
+  if (/ITSM 세션 만료/.test(m)) return sub(/ITSM 세션 만료/, 'errItsmExpired');
+  if ((r = m.match(/ONE360 SSO 재시도 쿨다운\((\d+)초\)[^\n]*/))) return sub(/ONE360 SSO 재시도 쿨다운\((\d+)초\)[^\n]*/, 'errOne360Cooldown', { s: r[1] });
+  if (/ONE360 SSO 타임아웃[^\n]*/.test(m)) return sub(/ONE360 SSO 타임아웃[^\n]*/, 'errOne360SsoTimeout');
+  if (/ONE360 SSO 탭이 닫힘/.test(m)) return sub(/ONE360 SSO 탭이 닫힘/, 'errOne360SsoClosed');
+  if (/ONE360 SSO 실패/.test(m)) return sub(/ONE360 SSO 실패/, 'errOne360Sso');
+  if (/ONE360 세션 (없음|확보 실패|재발급 실패|확인 실패)[^\n:]*/.test(m)) return sub(/ONE360 세션 (없음|확보 실패|재발급 실패|확인 실패)[^\n:]*/, 'errOne360Session');
+  if (/ONE360 fetch 네트워크 오류/.test(m)) return sub(/ONE360 fetch 네트워크 오류/, 'errOne360Net');
+  if (/ONE360 응답 파싱 실패/.test(m)) return sub(/ONE360 응답 파싱 실패/, 'errOne360Parse');
   return m;
 }
 
@@ -2196,7 +2217,9 @@ async function searchCaseDirectly(q) {
   }
 }
 
+let _casesPeriodStale = false; // Downtime 탭에서 기간만 바꾼 경우 → Cases 진입 시 재조회
 async function doSearch(crmIds, overrideAccountName) {
+  _casesPeriodStale = false;
   console.log('[CSM] doSearch 시작 crmIds=', crmIds);
   const _myGen = ++_searchGen;  // 이 검색의 세대. await 뒤 _myGen !== _searchGen 이면 더 새 검색이 시작된 것.
   // 🔧 2026-12-08: 이전 고객사 탭 내용을 즉시 지우고(스켈레톤) Cases 로딩으로 전환 + 스크롤 맨 위.
@@ -3846,9 +3869,12 @@ async function init() {
     try {
       if (_selectedAccount && _accountDetailTab === 'cacv' && _cacvAll) renderCACV();
       else if (_selectedAccount && _accountDetailTab === 'consumption' && _consumptionAll) renderConsumption();
+      else if (_selectedAccount && _accountDetailTab === 'ai360' && _ai360All) renderAI360();
     } catch (_) {}
     browserAPI.storage.local.set({ uiLang: _uiLang });
     applyI18n();
+    // 🔧 Codex LOW: Downtime 문구는 기간 옵션 라벨(applyI18n 이 갱신)을 쓰므로 그 뒤에 재렌더
+    try { if (_selectedAccount && _accountDetailTab === 'downtime' && _downtimeAll) renderDowntime(); } catch (_) {}
     if (selectedCase && _lastAiLang !== _uiLang) {
       _lastAiInsight = null;
       _lastAiLang = null;
@@ -4074,6 +4100,12 @@ async function init() {
 
   // 기간 필터 변경 → 서버 재조회
   document.getElementById('periodSelect').addEventListener('change', () => {
+    // 🔧 2026-12-09(Codex MEDIUM): Downtime 탭에서는 기간이 클라이언트 필터 → 재렌더만(패널·캐시 유지).
+    if (_accountDetailTab === 'downtime' && _downtimeAll && _selectedAccount && _downtimeAll.crmId === _selectedAccount.crmId) {
+      _casesPeriodStale = true;
+      renderDowntime();
+      return;
+    }
     if (_lastTargets?.length) {
       doSearch(_lastTargets.map(t => t.crmId), _lastTargets.length === 1 ? _lastTargets[0].name : undefined);
     }
@@ -4125,7 +4157,8 @@ async function init() {
         //   세팅돼 중단 시 null 일 수 있다. 이 핸들러는 진입부에서 _selectedAccount 를 보장(위 return).
         // 🔧 2026-12-08(Codex, 크롬 동형): 복원한 ONE360 탭으로 조회가 끝나면 _rawCases 만 채워지고 currentCases 는 비어 있다.
         //   받아 둔 원본이 있으면 재조회 없이 필터 적용 렌더(과거엔 버리고 ITSM 재조회 → 실패 시 목록 소실).
-        if (_rawCases.length) applyComponentFilter();
+        if (_casesPeriodStale && _selectedAccount?.crmId) doSearch([_selectedAccount.crmId], _selectedAccount.name || undefined); // 기간 변경 후 첫 Cases 진입
+        else if (_rawCases.length) applyComponentFilter();
         else if (currentCases.length) renderCaseList(currentCases);
         else if (_selectedAccount?.crmId) {
           doSearch([_selectedAccount.crmId], _selectedAccount.name || undefined);
@@ -5978,6 +6011,11 @@ function renderChartBlock(block) {
       ticks: { callback: (val) => fmtVal(val) },
     },
   } : false;
+  // 🔧 2026-12-09(AI360): block.stacked — 월별 누적 막대(AI 유형별 호출·기능별 AI Units 차감)
+  if (scales && block.stacked) {
+    scales.x = { ...(scales.x || {}), stacked: true };
+    scales.y = { ...(scales.y || {}), stacked: true };
+  }
   if (scales && hasRight) {
     scales.yRight = {
       beginAtZero: true,
@@ -5998,6 +6036,8 @@ function renderChartBlock(block) {
       maintainAspectRatio: false,
       animation: false, // 🔧 Codex LOW: 메일 복사 시 애니메이션 중간 프레임(빈/보간 차트) 캡처 방지 + 렌더 가속
       plugins: {
+        // block.title: 차트 제목(화면·메일 PNG 공통) — AI360 미니 추이는 기능명
+        title: block.title ? { display: true, text: block.title, align: 'start', font: { size: block.compact ? 10 : 12, weight: block.compact ? 'normal' : 'bold' }, padding: { top: 0, bottom: block.compact ? 2 : 6 } } : { display: false },
         legend: {
           display: !block.compact && (block.showLegend === true || datasets.filter(d => !d._hideLegend).length > 1),
           labels: { filter: (item, data) => !data.datasets[item.datasetIndex]._hideLegend },
@@ -6212,9 +6252,19 @@ async function loadOpp() {
 // datablock cb39593b, v539. 전체 SA(BDC+BTP+Other) 1회 조회 후 Component 토글은 클라이언트 필터.
 async function one360GetDowntime(crmId) {
   try {
-    const req = self.DowntimePayload.buildDowntimeRequest(crmId);
-    const rows = await one360Fetch(req.datablockId, req.payload, ONE360_HOST, req.version);
-    return { ok: true, rows: rows || [], fresh: rows && rows._fresh === true };
+    // 🔧 2026-12-09: 500행 페이지를 offset 으로 반복(대형 고객 1년치가 500에서 잘리던 문제) — ext background 와 동일.
+    const DP = self.DowntimePayload;
+    const all = [];
+    let fresh = false, truncated = false;
+    for (let page = 0; page < DP.MAX_PAGES; page++) {
+      const req = DP.buildDowntimeRequest(crmId, null, { offset: page * DP.PAGE_SIZE, fromDay: DP.fetchFromDay(new Date()) }); // ext 와 같은 시작일(가장 오래된 Report 분기 1일)
+      const rows = (await one360Fetch(req.datablockId, req.payload, ONE360_HOST, req.version)) || [];
+      if (page === 0) fresh = rows._fresh === true;
+      all.push(...rows);
+      if (rows.length < DP.PAGE_SIZE) break;
+      if (page === DP.MAX_PAGES - 1) truncated = true;
+    }
+    return { ok: true, rows: all, fresh, truncated };
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -6249,7 +6299,7 @@ const DOWNTIME_FILTERS = {
   unplanned:   { label: 'Unplanned',  pred: r => _dtVal(r, 'EVENT_TYPE_CONS') === 'Unplanned Event' },
   planned:     { label: 'Planned',    pred: r => _dtVal(r, 'EVENT_TYPE_CONS') === 'Planned Event' },
   maintenance: { label: 'Maintenance',pred: r => _dtVal(r, 'EVENT_TYPE_CONS') === 'Maintenance' },
-  sla:         { label: 'SLA 관련',    pred: r => _dtVal(r, 'SLA_RELEVANT') === 'Yes' },
+  sla:         { labelKey: 'dtSla',     pred: r => _dtVal(r, 'SLA_RELEVANT') === 'Yes' },
   disruption:  { label: 'Disruption', pred: r => _dtVal(r, 'DOWNTIME_TYPE_CODE') === 'Disruption' },
 };
 
@@ -6313,7 +6363,8 @@ async function loadAI360() {
     || _accountDetailTab !== 'ai360' || _seq !== _ai360ReqSeq;
 
   try {
-    if (!_ai360All || _ai360All.crmId !== _crmId) {
+    // 🔧 Codex MEDIUM: 6섹션 전부 실패한 캐시(예: Report 단계 상한 초과)는 재사용하지 않고 재조회
+    if (!_ai360All || _ai360All.crmId !== _crmId || AI360_WHICH.every(w => _ai360All[w] === null)) {
       body.textContent = 'AI360 정보 로딩 중...';
       if (isStale()) return;
       // 6개 datablock 병렬 조회. 개별 실패는 그 섹션만 비우고 전체는 계속(allSettled).
@@ -6343,181 +6394,12 @@ function renderAI360() {
   const ai360Tab = document.getElementById('ai360Tab');
   if (!ai360Tab || !_ai360All) return;
   setProgress(''); // 조회 완료 렌더(데이터 0건 포함) → SSO 진행 메시지 제거
-
-  const sections = [];
-  const noData = (which) => _ai360All[which] === null; // 조회 실패
-  const rowsOf = (which) => Array.isArray(_ai360All[which]) ? _ai360All[which] : [];
-
-  // ── Active AI ACV ──
-  {
-    const rows = rowsOf('activeAcv');
-    const r = rows[0];
-    const kv = [];
-    if (r) {
-      const sum = Number(aiVal(r, 'total-active-acv-selected-customer-1') || 0);
-      const avgAll = Number(aiVal(r, 'total-active-average-acv-overall-customer-1') || 0);
-      const cur = aiVal(r, 'TARGET_CURRENCY') || 'EUR';
-      kv.push({ label: 'Active AI ACV', value: `${aiEur(sum)} ${cur !== 'EUR' ? cur : ''}`.trim(), tone: 'ok' });
-      if (avgAll) kv.push({ label: '전체 평균', value: aiEur(avgAll) });
-    }
-    sections.push({
-      title: 'Active AI ACV',
-      subtitle: noData('activeAcv') ? '조회 실패' : (r ? null : '데이터 없음'),
-      blocks: kv.length ? [{ kind: 'kv', rows: kv }] : [],
-    });
-  }
-
-  // ── AI Consumed ACV (월별 Active/Consumed + 소비율) ──
-  {
-    const rows = rowsOf('consumedAcv');
-    const sorted = rows.slice().sort((a, b) =>
-      String(aiVal(a, 'month')).localeCompare(String(aiVal(b, 'month'))));
-    const blocks = [];
-    if (sorted.length) {
-      const labels = sorted.map(r => String(aiVal(r, 'month')).slice(0, 7));
-      const activeAcv = sorted.map(r => Number(aiVal(r, 'active-acv-1') || 0));
-      const consumedArr = sorted.map(r => Number(aiVal(r, 'consumed-acv-1') || 0));
-      const ratioArr = sorted.map(r => Number(aiVal(r, 'CONSUMPTION_RATIO') || 0));
-      // Active/Consumed ACV 막대 + 소비율 라인(보조축). 원본 ONE360 차트와 동일 구성.
-      blocks.push({
-        kind: 'chart', mode: 'bar', valueFmt: 'eur', showAxis: true, showLegend: true,
-        labels,
-        series: [
-          { label: 'Active ACV (EUR)', values: activeAcv, tone: 'default' },
-          { label: 'Consumed ACV (EUR)', values: consumedArr, tone: 'ok' },
-          { label: '소비율 (%)', values: ratioArr.map(v => +(v * 100).toFixed(4)), tone: 'warn', type: 'line', axis: 'right', valueFmt: 'pct' },
-        ],
-        tooltipExtra: labels.map((_, i) => [
-          `Consumed ACV: €${consumedArr[i].toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-          `소비율: ${(ratioArr[i] * 100).toFixed(2)}%`,
-        ]),
-      });
-      // 월별 상세: Active / Consumed / 소비율 — 숫자로 정확히 표기
-      blocks.push({
-        kind: 'table',
-        columns: ['Month', 'Active ACV', 'Consumed ACV', '소비율'],
-        rows: sorted.map(r => {
-          const act = Number(aiVal(r, 'active-acv-1') || 0);
-          const con = Number(aiVal(r, 'consumed-acv-1') || 0);
-          const ratio = Number(aiVal(r, 'CONSUMPTION_RATIO') || 0);
-          return [
-            String(aiVal(r, 'month')).slice(0, 7),
-            aiEur(act),
-            con > 0 ? `€${con.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '€0',
-            `${(ratio * 100).toFixed(2)}%`,
-          ];
-        }),
-      });
-    }
-    sections.push({
-      title: 'AI Consumed ACV',
-      subtitle: noData('consumedAcv') ? '조회 실패' : (sorted.length ? 'Last 12 months in EUR' : '데이터 없음'),
-      blocks,
-    });
-  }
-
-  // ── AI Usage / Traffic (최신 완료월 = penultimate 월, AI_TYPE별 집계) ──
-  {
-    const rows = rowsOf('usage');
-    const months = [...new Set(rows.map(r => String(aiVal(r, 'SNAPSHOT_MONTH') || '')))].filter(Boolean).sort();
-    // 원본 ONE360과 동일: 가장 최신 월은 진행 중이라 그 직전(penultimate) 월을 기준으로.
-    const baseMonth = months.length >= 2 ? months[months.length - 2] : months[months.length - 1];
-    const byType = {};
-    rows.forEach(r => {
-      if (String(aiVal(r, 'SNAPSHOT_MONTH') || '') !== baseMonth) return;
-      const t = aiVal(r, 'AI_TYPE', true) || '(미상)';
-      byType[t] = (byType[t] || 0) + Number(aiVal(r, 'TRAFFIC') || 0);
-    });
-    const typeRows = Object.entries(byType).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
-    sections.push({
-      title: 'AI Usage / Traffic',
-      subtitle: noData('usage') ? '조회 실패' : (typeRows.length ? `${baseMonth} 기준 traffic (호출 건수)` : '데이터 없음'),
-      blocks: typeRows.length ? [{
-        kind: 'table', columns: ['AI Type', 'Traffic'],
-        rows: typeRows.map(([t, v]) => [t, v.toLocaleString('en-US')]),
-      }] : [],
-    });
-  }
-
-  // ── AI Units Consumption - Details (월별 feature별 소진) ──
-  {
-    const rows = rowsOf('unitsCharged');
-    // BILL_USAGE/CHARGES_UNITS 둘 다 0인 노이즈 행 제외, 소진량 큰 순 정렬
-    const detail = rows
-      .map(r => ({
-        month: String(aiVal(r, 'BILL_FROM_DATE') || '').slice(0, 7),
-        feature: aiVal(r, 'BILL_METRIC_NAME', true) || aiVal(r, 'SUB_SOLUTION_AREA', true) || '',
-        measure: aiVal(r, 'BILL_USAGE_UNIT_OF_MEASUREMENT', true) || '',
-        usage: Number(aiVal(r, 'BILL_USAGE') || 0),
-        charged: Number(aiVal(r, 'CHARGES_UNITS') || 0),
-      }))
-      .filter(d => d.usage > 0 || d.charged > 0)
-      .sort((a, b) => (b.month.localeCompare(a.month)) || (b.charged - a.charged) || (b.usage - a.usage));
-    sections.push({
-      title: 'AI Units Consumption',
-      subtitle: noData('unitsCharged') ? '조회 실패' : (detail.length ? 'Charges (AI Units) = 실제 차감량' : '데이터 없음'),
-      blocks: detail.length ? [{
-        kind: 'table',
-        columns: ['Month', 'Feature', 'Measure', 'Used', 'Charges'],
-        rows: detail.map(d => [
-          d.month, d.feature, d.measure,
-          d.usage.toLocaleString('en-US'),
-          d.charged.toLocaleString('en-US'),
-        ]),
-      }] : [],
-    });
-  }
-
-  // ── AI Adoption - Details (Roadmap feature 상세) ──
-  {
-    const rows = rowsOf('adoption');
-    const detail = rows.map(r => [
-      aiVal(r, 'ai_roadmap_ai_feature_catalog_items_product', true) || '',
-      aiVal(r, 'ai_roadmap_ai_feature_catalog_items_name', true) || '',
-      aiVal(r, 'ai_roadmap_feature_status', true) || '',
-      String(aiVal(r, 'ai_roadmap_deadline') || '').slice(0, 10),
-    ]).filter(row => row[0] || row[1]);
-    sections.push({
-      title: 'AI Adoption',
-      subtitle: noData('adoption') ? '조회 실패' : (detail.length ? 'AI Roadmap 식별 Feature' : '데이터 없음'),
-      blocks: detail.length ? [{
-        kind: 'table',
-        columns: ['Product', 'AI Feature', 'Status', 'Deadline'],
-        rows: detail,
-      }] : [],
-    });
-  }
-
-  // ── AI Contracts ──
-  {
-    const rows = rowsOf('contracts');
-    // Current 먼저, 그다음 Future/Past. ACV 큰 순.
-    const order = { Current: 0, Future: 1, Past: 2 };
-    const sorted = rows.slice().sort((a, b) => {
-      const oa = order[aiVal(a, 'ITEM_PAST_CURRENT_FUTURE', true)] ?? 3;
-      const ob = order[aiVal(b, 'ITEM_PAST_CURRENT_FUTURE', true)] ?? 3;
-      return oa - ob || Number(aiVal(b, 'ACTIVE_ACV_RESTRICTED') || 0) - Number(aiVal(a, 'ACTIVE_ACV_RESTRICTED') || 0);
-    });
-    sections.push({
-      title: 'AI Contracts',
-      subtitle: noData('contracts') ? '조회 실패' : (sorted.length ? null : '데이터 없음'),
-      blocks: sorted.length ? [{
-        kind: 'table', columns: ['Product', 'Type', 'Active ACV', 'P/C/F'],
-        rows: sorted.map(r => {
-          const acv = Number(aiVal(r, 'ACTIVE_ACV_RESTRICTED') || 0);
-          const name = aiVal(r, 'MATERIAL', true) || aiVal(r, 'MATERIAL_ID_UNPADDED') || '';
-          return [
-            name,
-            aiVal(r, 'TYPE_SKU', true) || '',
-            acv > 0 ? aiEur(acv) : '-',
-            aiVal(r, 'ITEM_PAST_CURRENT_FUTURE', true) || '',
-          ];
-        }),
-      }] : [],
-    });
-  }
-
-  resetRootPanel('ai360', `${_selectedAccount.name || _selectedAccount.crmId} — AI360`, sections);
+  // 🔧 2026-12-09: cACV/Consumption 과 같은 맥락으로 재구성(공유 모듈 ai360-sections.js, ext·iOS 동일 코드).
+  //   ① AI 기능을 어디에 얼마나(유형별 누적·기능별 순위·신규/급증/급감/중단) ② AI Units 소진 추이(계약 대비·예측)
+  //   ③ 계약 ④ Adoption. 개별 섹션 조회 실패(예: 서버 뷰 미구체화 400)는 그 섹션만 "조회 실패 — 제외" 표기.
+  const r = Ai360Sections.buildAi360Sections(_ai360All, { lang: _uiLang || 'ko', now: new Date() });
+  resetRootPanel('ai360', `${_selectedAccount.name || _selectedAccount.crmId} — AI360`, r.sections);
+  requestUsageInsight('ai360', 'ai360Tab', r.insight);
 }
 
 async function loadDowntime() {
@@ -6532,18 +6414,19 @@ async function loadDowntime() {
 
   try {
     // 전체 SA(BDC+BTP+Other) 1회 조회 후 캐시. Component 토글은 클라 필터(renderDowntime). 캐시 키는 crmId만.
-    if (!_downtimeAll || _downtimeAll.crmId !== _crmId) {
+    // 실패 캐시(rows:null)는 재사용하지 않는다(ext 2026-12-08 와 동일) — 탭을 다시 누르면 재조회.
+    if (!_downtimeAll || _downtimeAll.crmId !== _crmId || _downtimeAll.rows === null) {
       _downtimeFilter = null; // 고객 전환 시 요약 필터 리셋
-      body.textContent = 'Downtime 정보 로딩 중...';
+      body.textContent = t('loadDowntime') + '...';
       if (isStale()) return;
       const resp = await one360GetDowntime(_crmId); // iOS: background 메시지 대신 in-page fetch
       if (isStale()) return;
       if (!resp || !resp.ok) {
-        _downtimeAll = { crmId: _crmId, rows: null }; // null = 조회 실패
+        _downtimeAll = { crmId: _crmId, rows: null, errorMsg: (resp && resp.error) || '' }; // null = 조회 실패
       } else {
         // Cancelled(취소)는 어디서도 장애가 아니므로 제외. 0초·Test·미종료는 운영 판단용으로 원본 유지.
         const rows = (resp.rows || []).filter(r => String(_dtVal(r, 'EVENT_STATUS') || '').toLowerCase() !== 'cancelled');
-        _downtimeAll = { crmId: _crmId, rows };
+        _downtimeAll = { crmId: _crmId, rows, truncated: resp.truncated === true };
       }
     }
     if (isStale()) return;
@@ -6565,21 +6448,34 @@ function renderDowntime() {
   const failed = _downtimeAll.rows === null;
   const cachedRows = Array.isArray(_downtimeAll.rows) ? _downtimeAll.rows : [];
 
-  if (failed) { body.innerHTML = '<div style="color:#c2185b;font-size:12px;">Downtime 조회 실패</div>'; return; }
-  if (!cachedRows.length) { body.innerHTML = '<div style="color:var(--text-muted);font-size:12px;">Downtime 이벤트 없음 (최근 1년)</div>'; return; }
+  if (failed) {
+    const why = _downtimeAll.errorMsg ? ` — ${escHtml(localizeError(_downtimeAll.errorMsg).slice(0, 160))}` : '';
+    body.innerHTML = `<div style="color:#c2185b;font-size:12px;">${escHtml(t('downtimeFailed'))}${why}<br><span style="color:var(--text-muted)">${escHtml(t('retryTabHint'))}</span></div>`;
+    return;
+  }
+  // 🔧 2026-12-09: 상단 기간(periodSelect 1/3/6개월)을 Case 와 같이 적용 — 서버는 1년 1회 조회(리포트 분기와 공유),
+  //   기간은 클라이언트 필터라 기간 변경 시 재조회 없음.
+  const DP = self.DowntimePayload;
+  const periodSel = document.getElementById('periodSelect');
+  const fromDay = DP.periodFromDay(periodSel && periodSel.value);
+  const periodLabel = fromDay && periodSel && periodSel.selectedOptions && periodSel.selectedOptions[0]
+    ? periodSel.selectedOptions[0].textContent.trim() : t('dtYear');
+  const periodRows = DP.filterRowsByPeriod(cachedRows, fromDay);
+  if (!periodRows.length) { body.innerHTML = `<div style="color:var(--text-muted);font-size:12px;">${escHtml(tf('dtNone', { p: periodLabel }))}</div>`; return; }
 
-  // Component(BDC/BTP/Other) 클라이언트 필터 — 이벤트 SOLUTION_AREA 기준.
-  const allRows = cachedRows.filter(downtimeRowMatches);
+  // 🚀 Component(BDC/BTP/Other) 클라이언트 필터 — 이벤트 SOLUTION_AREA 기준. 선택된 SA만.
+  const allRows = periodRows.filter(downtimeRowMatches);
 
-  // 집계 (요약 칩 = Component 필터 적용 후 기준 — 화면 테이블과 일치).
-  const byType = {};
-  let slaYes = 0, disruption = 0;
-  allRows.forEach(r => {
-    const t = _dtVal(r, 'EVENT_TYPE_CONS') || '(미상)';
-    byType[t] = (byType[t] || 0) + 1;
-    if (_dtVal(r, 'SLA_RELEVANT') === 'Yes') slaYes++;
-    if (_dtVal(r, 'DOWNTIME_TYPE_CODE') === 'Disruption') disruption++;
-  });
+  // 집계 (요약 칩 = Component·기간 적용 후 기준). 한 이벤트가 제품·DC 별 여러 행 → EVENT_ID 고유 수로 센다.
+  const evCount = (pred) => DP.uniqueEventCount(pred ? allRows.filter(pred) : allRows);
+  const byType = {
+    'Unplanned Event': evCount(DOWNTIME_FILTERS.unplanned.pred),
+    'Planned Event': evCount(DOWNTIME_FILTERS.planned.pred),
+    'Maintenance': evCount(DOWNTIME_FILTERS.maintenance.pred),
+  };
+  const slaYes = evCount(DOWNTIME_FILTERS.sla.pred), disruption = evCount(DOWNTIME_FILTERS.disruption.pred);
+  const fLabel = (def) => def.labelKey ? t(def.labelKey) : def.label;
+
 
   // 활성 요약 필터(칩 클릭) 적용.
   const f = _downtimeFilter && DOWNTIME_FILTERS[_downtimeFilter];
@@ -6592,7 +6488,7 @@ function renderDowntime() {
     if (comps.includes('BDC')) parts.push('BDC');
     if (comps.includes('BTP')) parts.push('BTP');
     if (comps.includes('OTHER')) parts.push('Other');
-    return parts.join(' · ') || '전체';
+    return parts.join(' · ') || t('dtAll');
   })();
 
   // ── DOM 조립 ──
@@ -6607,7 +6503,7 @@ function renderDowntime() {
   if (saLabel) {
     const sub = document.createElement('div');
     sub.className = 'one360-panel-subtitle';
-    sub.textContent = `Solution Area: ${saLabel}`;
+    sub.textContent = `Solution Area: ${saLabel} · ${fromDay ? tf('dtPeriod', { p: periodLabel, from: fromDay }) : periodLabel}`;
     headingDiv.appendChild(sub);
   }
   wrap.appendChild(headingDiv);
@@ -6621,7 +6517,7 @@ function renderDowntime() {
     chip.type = 'button';
     chip.innerHTML = `<span class="dc-label">${label}</span><span class="dc-count">${count}</span>`;
     if (key) {
-      chip.title = `클릭: ${label}만 필터 (재클릭 해제)`;
+      chip.title = tf('dtChipHint', { label });
       chip.addEventListener('click', () => {
         _downtimeFilter = (_downtimeFilter === key) ? null : key;
         renderDowntime();
@@ -6631,11 +6527,11 @@ function renderDowntime() {
     }
     summary.appendChild(chip);
   };
-  addChip(null, '총 이벤트', allRows.length, 'default');
+  addChip(null, t('dtTotal'), evCount(null), 'default');
   addChip('unplanned', 'Unplanned', byType['Unplanned Event'] || 0, 'warn');
   if (byType['Planned Event']) addChip('planned', 'Planned', byType['Planned Event'], 'default');
   if (byType['Maintenance']) addChip('maintenance', 'Maintenance', byType['Maintenance'], 'default');
-  addChip('sla', 'SLA 관련', slaYes, 'warn');
+  addChip('sla', t('dtSla'), slaYes, 'warn');
   addChip('disruption', 'Disruption', disruption, 'warn');
   wrap.appendChild(summary);
 
@@ -6645,17 +6541,18 @@ function renderDowntime() {
   const info = document.createElement('div');
   info.className = 'downtime-info';
   if (f) {
-    info.innerHTML = `${escHtml(t('filterLabel'))}: <span class="downtime-badge">${f.label} <span class="dt-x" title="${escHtml(t('filterClear'))}">✕</span></span> <span class="dt-count">${rows.length} / ${escHtml(tf('countN', { n: allRows.length }))}</span>`;
+    info.innerHTML = `${escHtml(t('filterLabel'))}: <span class="downtime-badge">${escHtml(fLabel(f))} <span class="dt-x" title="${escHtml(t('filterClear'))}">✕</span></span> <span class="dt-count">${DP.uniqueEventCount(rows)} / ${escHtml(tf('countN', { n: evCount(null) }))}</span>`;
     const x = info.querySelector('.downtime-badge');
     if (x) x.addEventListener('click', () => { _downtimeFilter = null; renderDowntime(); });
   } else {
-    info.innerHTML = `<span class="dt-count">${allRows.length}건 · 시작 시각 내림차순 (GMT)</span>`;
+    info.innerHTML = `<span class="dt-count">${escHtml(tf('dtSort', { n: evCount(null), r: allRows.length }))}</span>`;
   }
+  if (_downtimeAll.truncated) info.insertAdjacentHTML('beforeend', ` <span class="dt-count" style="color:#c26b00">${escHtml(tf('dtTruncated', { r: cachedRows.length }))}</span>`); // 🔧 Codex LOW: innerHTML+= 는 배지 리스너 파괴
   toolbar.appendChild(info);
   const copyBtn = document.createElement('button');
   copyBtn.className = 'downtime-copy';
   copyBtn.type = 'button';
-  copyBtn.title = '현재 표시된 테이블을 클립보드에 복사 (TSV)';
+  copyBtn.title = t('dtCopyTitle');
   copyBtn.textContent = '📋';
   attachCopy(copyBtn, () => downtimeTsv(rows));
   toolbar.appendChild(copyBtn);
@@ -6686,7 +6583,7 @@ function renderDowntime() {
     if (url) {
       const a = document.createElement('a');
       a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.className = 'ref-link';
-      a.textContent = eid; a.title = 'SPC 공지 상세 (SPC 인증 필요)';
+      a.textContent = eid; a.title = t('dtSpcTitle');
       idTd.appendChild(a);
     } else idTd.textContent = eid;
     tr.appendChild(idTd);
@@ -6953,7 +6850,7 @@ async function requestUsageInsight(kind, tabId, summaries) {
   body.prepend(card);
   const json = JSON.stringify(summaries);
   const key = `${kind}|${crmId}|${lang}|${json}`;
-  const tabKey = kind === 'cacv' ? 'cacv' : 'consumption';
+  const tabKey = kind === 'cacv' ? 'cacv' : kind === 'ai360' ? 'ai360' : 'consumption';
   const stillHere = () => card.isConnected && _selectedAccount && _selectedAccount.crmId === crmId
     && _accountDetailTab === tabKey && (_uiLang || 'ko') === lang;
   const show = (res) => {
@@ -6962,7 +6859,7 @@ async function requestUsageInsight(kind, tabId, summaries) {
     if (res && Array.isArray(res.lines) && res.lines.length) {
       b.classList.remove('muted');
       const months = summaries.map(x => x.lastMonth || x.baseMonth).filter(Boolean).sort();
-      const src = kind === 'cacv' ? 'ONE360 cACV' : 'ONE360 Consumption';
+      const src = kind === 'cacv' ? 'ONE360 cACV' : kind === 'ai360' ? 'ONE360 AI360' : 'ONE360 Consumption';
       const srcText = tf('aiSource', { src, m: months.length ? ` ~${months[months.length - 1]}` : '' });
       card._lines = res.lines; card._source = srcText; // 메일 복사용
       b.innerHTML = res.lines.map(l => `<div>• ${escHtml(l)}</div>`).join('')

@@ -86,9 +86,9 @@ assert('loadDowntime 정의', /function loadDowntime/.test(sp));
 assert('renderDowntime 정의', /function renderDowntime/.test(sp));
 assert('one360GetDowntime 정의', /function one360GetDowntime/.test(sp));
 assert('one360GetDowntime이 one360Fetch 호출(in-page, background sendMessage 아님)',
-  /one360GetDowntime[\s\S]{0,300}one360Fetch\(/.test(sp));
+  /async function one360GetDowntime\([\s\S]*?one360Fetch\([\s\S]*?\n\}/.test(sp));
 assert('one360GetDowntime이 DowntimePayload.buildDowntimeRequest 사용',
-  /DowntimePayload\.buildDowntimeRequest/.test(sp));
+  /async function one360GetDowntime\([\s\S]*?(DowntimePayload|DP)\.buildDowntimeRequest\(/.test(sp) && /const DP = self\.DowntimePayload/.test(sp));
 assert('_downtimeAll 상태', /_downtimeAll/.test(sp));
 assert('탭 클릭: downtime → loadDetailTab', /loadDetailTab\('downtime'\)/.test(sp));
 assert('Event URL(SPC 링크) 참조', /notif\.spc\.ondemand\.com/.test(sp));

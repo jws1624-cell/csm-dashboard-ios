@@ -86,14 +86,22 @@
   //    Component(BDC/BTP/Other) 토글은 클라이언트 필터(이벤트 SOLUTION_AREA 기준)로 처리.
   //    다른 ONE360 탭(Contract/Consumption)과 동일한 '1회 로드 + 클라 필터' 패턴 — SA 토글 즉각 반응, 재조회 0.
   //    (saCodes 인자는 하위호환으로 받되 무시)
-  function buildDowntimeRequest(crmId, saCodes) { // eslint-disable-line no-unused-vars
+  // 🔧 2026-12-09: 단일 호출 500행 상한 → 대형 고객(삼성 1년=1000행)은 잘림. offset 페이징(background 가 반복).
+  //   서버 기간은 1년 고정(리포트 분기 뷰와 캐시 공유) — 상단 1/3/6개월은 클라이언트 필터(filterRowsByPeriod).
+  var PAGE_SIZE = 500;
+  var MAX_PAGES = 10; // 5000행 상한(초과 시 truncated 표시)
+  function buildDowntimeRequest(crmId, saCodes, opts) { // eslint-disable-line no-unused-vars
     var padded = padCrm(crmId);
+    var offset = (opts && Number(opts.offset) > 0) ? Math.floor(Number(opts.offset)) : 0;
+    // 🔧 2026-12-09(사용자 지적): 고정 '최근 1년'은 Report 분기 선택(현재+과거 4분기)의 가장 오래된 분기 앞부분을
+    //   잘랐다(12/9 기준 2025-Q4 의 10/1~12/8 누락 → 0건 오판). 시작일 = 가장 오래된 선택 분기 1일(fetchFromDay).
+    var fromDay = (opts && /^\d{4}-\d{2}-\d{2}$/.test(String(opts.fromDay || ''))) ? String(opts.fromDay) : null;
     return {
       datablockId: DOWNTIME_DB,
       version: DOWNTIME_VERSION,
       payload: {
         filters: dtFilterBlock([
-          { column: 'START_DATE', operator: 'GT_EQ', values: ['${exp:currentDay-1y}'] },
+          { column: 'START_DATE', operator: 'GT_EQ', values: [fromDay || '${exp:currentDay-1y}'] },
         ]),
         sortSteps: [sortStep('START_TST_GMT', 'DESC')],
         parameterValues: [
@@ -101,10 +109,43 @@
           dtParam('IP_DASHBOARD_TYPE', ['SINGLE_CUSTOMER'], 'type'),
         ],
         columns: DOWNTIME_COLUMNS,
-        offset: 0,
-        limit: 500,
+        offset: offset,
+        limit: PAGE_SIZE,
       },
     };
+  }
+
+  // 조회 시작일 = 현재 분기 시작월 - 12개월의 1일 = Report 분기 선택지(현재+과거 4분기) 중 가장 오래된 분기 시작.
+  //   (report-builder.js quarterRange 와 같은 규칙 — 둘이 어긋나면 downtime-period.test.js 가 잡는다.)
+  function fetchFromDay(now) {
+    var base = now instanceof Date ? now : new Date();
+    var y = base.getFullYear(), qStartM = Math.floor(base.getMonth() / 3) * 3; // 0-based
+    var d = new Date(y - 1, qStartM, 1);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-01';
+  }
+
+  // 상단 periodSelect(일수) → 시작일 'YYYY-MM-DD'(GMT — START_TST_GMT 와 같은 기준). 잘못된 값이면 null(필터 없음).
+  function periodFromDay(days, now) {
+    var n = Number(days);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    var base = now instanceof Date ? now : new Date();
+    var d = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate()) - n * 86400000);
+    return d.toISOString().slice(0, 10);
+  }
+  function _start(r) { var v = (r && r.values) || r || {}; return String(v.START_TST_GMT || ''); }
+  function filterRowsByPeriod(rows, fromDay) {
+    if (!fromDay) return (rows || []).slice();
+    return (rows || []).filter(function (r) { var s = _start(r); return s && s.slice(0, 10) >= fromDay; });
+  }
+  // 한 이벤트가 제품(System Role)·DC 별로 여러 행 → 요약 집계는 EVENT_ID 고유 수.
+  function uniqueEventCount(rows) {
+    var seen = {}, n = 0;
+    (rows || []).forEach(function (r, i) {
+      var v = (r && r.values) || r || {};
+      var k = v.EVENT_ID ? 'id:' + v.EVENT_ID : 'row:' + i;
+      if (!seen[k]) { seen[k] = 1; n++; }
+    });
+    return n;
   }
 
   // 🚀 테넌트 드릴다운 폐지: 제품군은 1단계 조회의 SUB_SOLUTION_AREA/SYSTEM_ROLE로 충분.
@@ -117,6 +158,12 @@
     padCrm: padCrm,
     spcUrl: spcUrl,
     buildDowntimeRequest: buildDowntimeRequest,
+    PAGE_SIZE: PAGE_SIZE,
+    MAX_PAGES: MAX_PAGES,
+    periodFromDay: periodFromDay,
+    fetchFromDay: fetchFromDay,
+    filterRowsByPeriod: filterRowsByPeriod,
+    uniqueEventCount: uniqueEventCount,
   };
 
   // node (테스트) + 브라우저(background.js importScripts / sidepanel window) 양쪽 export.
