@@ -1893,6 +1893,16 @@ function itsmAccountHits(data) {
 function skeletonRowsHtml(n) {
   return Array.from({ length: n }, (_, i) => `<div class="skeleton-item" style="--i:${i}"></div>`).join('');
 }
+// 라이브 조회 로딩 표시: 섹션 body 를 '구조 스켈레톤(shimmer 3행) + 정적 로딩 캡션'으로 채운다.
+//   과거엔 body.textContent='…로딩 중'(빈 텍스트 한 줄)이라 3~5초(통합검색은 수십초) 동안 허전했다.
+//   쿼리 시간은 못 줄이니 그 사이 '뭔가 로딩 중'이란 구조라도 보여 체감을 개선한다.
+//   ⚠️ iOS 는 경과초 ticker 가 없다(ext 와 차이) → 캡션은 정적 'label...'. 최종 렌더가 body 를 교체하며 자연 종료.
+function showSectionLoading(body, label) {
+  if (!body) return;
+  body.innerHTML =
+    `<div class="section-skeleton">${skeletonRowsHtml(3)}</div>` +
+    `<div class="section-loading-caption">${label}...</div>`;
+}
 
 // 고객사 전환 시 탭 패널 placeholder. 로더들이 panel.querySelector('.overview-section-body') 에 진행 문구를
 //   쓰므로 그 구조는 유지하고 안에만 스켈레톤을 넣는다(구조를 지우면 body=null 로 로더 오류).
@@ -6503,7 +6513,7 @@ async function loadAI360() {
   try {
     // 🔧 Codex MEDIUM: 6섹션 전부 실패한 캐시(예: Report 단계 상한 초과)는 재사용하지 않고 재조회
     if (!_ai360All || _ai360All.crmId !== _crmId || AI360_WHICH.every(w => _ai360All[w] === null)) {
-      body.textContent = 'AI360 정보 로딩 중...';
+      showSectionLoading(body, t('loadAi360'));
       if (isStale()) return;
       // 6개 datablock 병렬 조회. 개별 실패는 그 섹션만 비우고 전체는 계속(allSettled).
       const settled = await Promise.allSettled(
@@ -6555,7 +6565,7 @@ async function loadDowntime() {
     // 실패 캐시(rows:null)는 재사용하지 않는다(ext 2026-12-08 와 동일) — 탭을 다시 누르면 재조회.
     if (!_downtimeAll || _downtimeAll.crmId !== _crmId || _downtimeAll.rows === null) {
       _downtimeFilter = null; // 고객 전환 시 요약 필터 리셋
-      body.textContent = t('loadDowntime') + '...';
+      showSectionLoading(body, t('loadDowntime'));
       if (isStale()) return;
       const resp = await one360GetDowntime(_crmId); // iOS: background 메시지 대신 in-page fetch
       if (isStale()) return;
@@ -6835,7 +6845,7 @@ async function loadContract() {
 
   try {
     if (!_contractAll || _contractAll.crmId !== _selectedAccount.crmId) {
-      body.textContent = '계약 정보 로딩 중...';
+      showSectionLoading(body, t('loadContract'));
       // 항상 BDC+BTP 전체를 받아 캐시. SA 필터는 렌더 단계에서 클라이언트 적용.
       // 🔧 2026-12-07: one360GetAccount 선행 live 조회 제거(ext와 동형). CRMAccountID=_crmId 이므로
       //   account 해석은 순수 오버헤드였고, 캐시 HIT 에도 그 앞 live 왕복(ensureSession+datablock) 때문에
@@ -6968,7 +6978,7 @@ async function loadCACV() {
 
   try {
     if (!_cacvAll || _cacvAll.crmId !== _selectedAccount.crmId) {
-      body.textContent = 'cACV 정보 로딩 중...';
+      showSectionLoading(body, t('loadCacv'));
       const year = new Date().getFullYear();
       // 🔧 2026-12-07: account 선행 live 제거(ext 동형). CRM 을 accountId 로 직접(GU 아님).
       const accountId = _crmId;
@@ -7198,7 +7208,7 @@ async function loadConsumption() {
         || _consumptionAll.usageBased === undefined) {
       // usageBased===undefined: royalty 도입 전 구(舊) 캐시는 그 키가 없다. crmId만 같으면
       //   royalty 없이 재사용돼 영영 안 뜨므로 1회 재조회(ok:false여도 키는 세팅 → 무한 재조회 방지).
-      body.textContent = '사용량 정보 로딩 중...';
+      showSectionLoading(body, t('loadConsumption'));
       // 🔧 2026-12-07: account 선행 live 제거(ext 동형). CRM 을 accountId 로 직접.
       //   guId(GU_Account)는 licenseSnapshot payload 에 필터가 없어 inert(ext 실측) → null 전달.
       const accountId = _crmId;
