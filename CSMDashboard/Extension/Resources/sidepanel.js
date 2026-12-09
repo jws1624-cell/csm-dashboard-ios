@@ -2559,18 +2559,26 @@ function retryCurrentView() {
   }
 }
 
-function showError(msg, detail) {
-  const el = document.getElementById('errorState');
-
-  // 세션 에러 자동 감지 및 재연결. 400/405/opaqueredirect/HTML/ONE360도 세션 신호로 포함(결함4).
-  const isSessionError = detail && (
+// 세션 에러 분류(순수 함수 — 테스트 대상). detail 에 세션/인증 신호가 있으면 true → 자동 재연결 대상.
+//   🚨 '인증 실패': 세션 만료 후 g_ck 가 TTL 로 남은 '죽은 세션'은 itsmFetch 가 'ITSM 인증 실패'를 throw 한다.
+//     과거엔 이 문자열이 빠져 있어(토큰 '없음'='세션 없음'은 매칭, 토큰 '죽음'='인증 실패'는 누락) 자동 재연결이
+//     안 걸리고 사용자가 수동으로 두 번 눌러야 복구됐다. 비대칭 제거.
+function isSessionErrorDetail(detail) {
+  return !!(detail && (
     detail.includes('ITSM 세션') || detail.includes('g_ck') || detail.includes('401')
     || detail.includes('403') || detail.includes('400') || detail.includes('405')
-    || detail.includes('세션 없음') || detail.includes('로그인') || detail.includes('SSO')
+    || detail.includes('세션 없음') || detail.includes('인증 실패') || detail.includes('로그인') || detail.includes('SSO')
     || detail.includes('Safari에서') || detail.includes('세션 만료') || detail.includes('세션 확보')
     || detail.includes('GET is not supported') || detail.includes('opaqueredirect')
     || detail.includes('HTML 응답') || detail.includes('ONE360')
-  );
+  ));
+}
+
+function showError(msg, detail) {
+  const el = document.getElementById('errorState');
+
+  // 세션 에러 자동 감지 및 재연결. 400/405/opaqueredirect/HTML/ONE360/인증 실패도 세션 신호로 포함.
+  const isSessionError = isSessionErrorDetail(detail);
 
   if (isSessionError && window.CSMSession) {
     // 에러 출처 시스템을 판별 — ONE360 에러면 one360 세션을, 아니면 itsm 세션을 기다린다.
