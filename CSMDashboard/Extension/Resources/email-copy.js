@@ -26,7 +26,7 @@
     badge: 'display:inline-block;background:#e6f0fb;color:#0b4f9c;border-radius:3px;padding:0 5px;font-size:10px;font-weight:700;margin-left:6px;',
     label: 'color:#5b6675;margin-right:4px;',
   };
-  const TONE_COLOR = { ok: '#2e7d32', warn: '#c26b00', danger: '#c62828', err: '#c62828' };
+  const TONE_COLOR = { ok: '#2e7d32', warn: '#d32f2f', caution: '#e67e00', danger: '#c62828', err: '#c62828' };
 
   function kvHtml(rows) {
     return `<table style="${S.kvTable}">` + (rows || []).map(r => {
@@ -49,6 +49,18 @@
     (section.blocks || []).forEach(b => {
       if (!b) return;
       if (b.kind === 'kv') h += kvHtml(b.rows);
+      // contractCard: 계약 1건 카드. 메일엔 헤더+메트릭+기간+Order 를 kv 행들로 펼쳐 포함(화면 카드와 동일 정보).
+      else if (b.kind === 'contractCard') {
+        const metrics = [b.qty ? `Qty ${b.qty}` : '', `ACV ${b.acv}`, `TCV ${b.tcv}`].filter(Boolean).join(' · ');
+        const period = `${b.period}${b.badge ? ' · ' + b.badge.text : ''}`;
+        const rows = [
+          { label: b.name, value: metrics },
+          { label: '기간', value: period, tone: b.badge ? b.badge.tone : undefined },
+        ];
+        if (b.order) rows.push({ label: 'Order', value: b.order });
+        if (b.initialOrder) rows.push({ label: 'Initial Order', value: b.initialOrder });
+        h += kvHtml(rows);
+      }
       else if (b.kind === 'text') { if (!(opts.skipText && opts.skipText.test(b.text || ''))) h += `<div style="${S.text}">${esc(b.text)}</div>`; }
       else if (b.kind === 'table') h += tableHtml(b);
       else if (b.kind === 'chart') {

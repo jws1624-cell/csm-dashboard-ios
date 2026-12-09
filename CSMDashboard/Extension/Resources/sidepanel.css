@@ -1474,6 +1474,38 @@ select {
 
 .opp-detail-row { display: flex; align-items: baseline; gap: 6px; }
 
+/* ── Contract 계약 카드 (크롬 확장에서 이식) — 2줄: 제품명+칩 / 기간·D-nn + Order·Initial ── */
+.contract-card {
+  border: 1px solid var(--border, #e2e8f0);
+  border-left: 4px solid var(--border, #cbd5e1); /* 좌측 띠: 만료 임박 시 노랑 */
+  border-radius: 8px;
+  background: var(--surface, #fff);  /* iOS 테마 변수(크롬의 카드 배경 변수 대체) */
+  padding: 10px 12px;
+  margin: 8px 0;
+}
+.contract-card-caution { border-left-color: #e67e00; }  /* ≤180일 만료 임박(노랑 1단계) */
+.contract-card-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 5px; }
+.contract-card-name {
+  font-weight: 700; font-size: 13px; color: var(--text, #1e293b);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0;
+}
+.contract-card-chips { display: flex; gap: 6px; flex: 0 0 auto; flex-wrap: nowrap; }
+.contract-chip {
+  font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; white-space: nowrap;
+  text-align: center; box-sizing: border-box;
+  background: var(--badge-bg, #f1f5f9); color: var(--text, #334155);
+}
+.contract-chip-qty { min-width: 68px; background: #e8eefc; color: #2a53b8; }  /* 수량 — 폭 고정으로 정렬 */
+.contract-chip-acv { min-width: 96px; background: #e6f4ea; color: #1e7a34; }
+.contract-chip-tcv { min-width: 96px; }
+.contract-chip-empty { background: transparent; }  /* Qty 없음 — 자리만 유지(정렬용) */
+.contract-dday { font-weight: 700; }
+.contract-dday-caution { color: #c25e00; }  /* 노랑(주황) */
+.contract-card-meta { display: flex; gap: 6px 16px; flex-wrap: wrap; font-size: 11.5px; color: var(--text, #475569); }
+.contract-meta-label { color: var(--text-muted, #94a3b8); margin-right: 4px; }
+.contract-order-link { color: var(--brand); text-decoration: none; font-weight: 600; }
+.contract-order-link:hover { text-decoration: underline; }
+
 /* ── Downtime 탭 (크롬 확장에서 이식) ─────────────────────────────── */
 .downtime-summary {
   display: flex;

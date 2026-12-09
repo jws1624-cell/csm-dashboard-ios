@@ -5909,12 +5909,59 @@ function renderSection(section) {
 function renderBlock(block) {
   switch (block.kind) {
     case 'kv': return renderKvBlock(block);
+    case 'contractCard': return renderContractCardBlock(block);
     case 'table': return renderTableBlock(block);
     case 'chart': return renderChartBlock(block);
     case 'text': return renderTextBlock(block);
     case 'spinner': return renderSpinnerBlock(block);
     default: return null;
   }
+}
+
+/**
+ * Render a Contract card block — 계약 1건 2줄 카드(Chrome 포팅).
+ *   ① 제품명(좌, ellipsis) + Qty·ACV·TCV 칩(우, 폭 고정 정렬) ② 기간·D-nn + Order·Initial(ICP 딥링크).
+ */
+function renderContractCardBlock(block) {
+  const card = document.createElement('div');
+  card.className = 'contract-card';
+  if (block.badge && block.badge.tone) card.classList.add(`contract-card-${block.badge.tone}`);
+
+  const head = document.createElement('div');
+  head.className = 'contract-card-head';
+  const nameEl = document.createElement('span');
+  nameEl.className = 'contract-card-name';
+  nameEl.textContent = block.name;
+  nameEl.title = block.name;
+  head.appendChild(nameEl);
+  const chips = document.createElement('span');
+  chips.className = 'contract-card-chips';
+  const qtyChip = block.qty
+    ? `<span class="contract-chip contract-chip-qty">Qty ${escHtml(block.qty)}</span>`
+    : `<span class="contract-chip contract-chip-qty contract-chip-empty" aria-hidden="true"></span>`;
+  chips.innerHTML = qtyChip +
+    `<span class="contract-chip contract-chip-acv">ACV ${escHtml(block.acv)}</span>` +
+    `<span class="contract-chip contract-chip-tcv">TCV ${escHtml(block.tcv)}</span>`;
+  head.appendChild(chips);
+  card.appendChild(head);
+
+  const linkOf = (label, val, url) => {
+    if (!val) return '';
+    const inner = url
+      ? `<a href="${escHtml(url)}" target="_blank" rel="noopener" class="contract-order-link">${escHtml(String(val))}</a>`
+      : escHtml(String(val));
+    return `<span class="contract-meta"><span class="contract-meta-label">${label}</span>${inner}</span>`;
+  };
+  const dday = block.badge
+    ? ` <span class="contract-dday contract-dday-${block.badge.tone}">· ${escHtml(block.badge.text)}</span>` : '';
+  const meta = document.createElement('div');
+  meta.className = 'contract-card-meta';
+  meta.innerHTML =
+    `<span class="contract-meta"><span class="contract-meta-label">기간</span>${escHtml(block.period)}${dday}</span>` +
+    linkOf('Order', block.order, block.orderUrl) +
+    linkOf('Initial', block.initialOrder, block.initialOrderUrl);
+  card.appendChild(meta);
+  return card;
 }
 
 /**
@@ -5936,6 +5983,7 @@ function renderKvBlock(block) {
     valueSpan.className = 'one360-kv-value';
     valueSpan.textContent = row.value;
     if (row.tone === 'warn') valueSpan.style.color = '#d32f2f';
+    if (row.tone === 'caution') valueSpan.style.color = '#e67e00'; // 만료 주의(≤180일) — 주황
     if (row.tone === 'ok') valueSpan.style.color = '#388e3c';
 
     rowDiv.appendChild(labelSpan);
@@ -6893,6 +6941,46 @@ function selectedPcf() {
   return { current: checked.includes('Current'), future: checked.includes('Future') };
 }
 
+// ── Contract 순수 헬퍼(UX 개선, Chrome 포팅) ──────────────────────────
+// 만료 긴박성 배지: ≤180일이면 노랑(caution) D-nn, 그 외·만료지남·빈값 → null. 텍스트는 'D-nn'만(기간 줄 인라인).
+function contractExpiryBadge(endDate, today) {
+  const end = String(endDate || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) return null;
+  const t0 = Date.parse(today + 'T00:00:00Z');
+  const t1 = Date.parse(end + 'T00:00:00Z');
+  if (!Number.isFinite(t0) || !Number.isFinite(t1)) return null;
+  const days = Math.round((t1 - t0) / 86400000);
+  if (days < 0) return null;
+  if (days <= 180) return { text: `D-${days}`, tone: 'caution' };
+  return null;
+}
+// Order/Initial Order ICP 딥링크 — ONE360 는 URL 을 안 주므로 one360-extract.js 와 동일 템플릿으로 구성.
+const CONTRACT_ICP_BASE = 'https://icp.hec.net.sap/sap(bD1lbiZjPTAwMSZkPW1pbg==)/bc/bsp/sap/crm_ui_start/default.htm';
+function contractOrderUrl(orderVal, kind) {
+  const v = String(orderVal || '');
+  if (!v) return '';
+  if (kind === 'initial') {
+    const padded = v.replace(/^0+/, '').padStart(10, '0');
+    return `${CONTRACT_ICP_BASE}?crm-object-action=B&crm-object-keyname=CRM_PC&crm-object-type=BT156_PRVC&crm-object-value=${padded}`;
+  }
+  const keyname = /^0{2,}/.test(v) ? 'CRM_PC' : 'ERP_PC';
+  return `${CONTRACT_ICP_BASE}?crm-object-action=B&crm-object-keyname=${keyname}&crm-object-type=BT156_PRVC&crm-object-value=${v}`;
+}
+// ACV/TCV 안전 추출: 0 은 유효값 → ?? 로 폴백(과거 || 는 0 을 결측으로 오판).
+function contractAcv(c) { return Number(c.Active_ACV_Restricted ?? c.ACV ?? 0) || 0; }
+function contractTcv(c) { return Number(c.TCV_Restricted ?? c.TCV ?? 0) || 0; }
+// 만료일 오름차순(임박 먼저). 빈/비정상 날짜는 맨 뒤로.
+function sortContractsByExpiry(list) {
+  return list.sort((a, b) => {
+    const ea = String((a.v || {}).Contract_End_Date_Item_ || '').slice(0, 10);
+    const eb = String((b.v || {}).Contract_End_Date_Item_ || '').slice(0, 10);
+    if (!ea && !eb) return 0;
+    if (!ea) return 1;
+    if (!eb) return -1;
+    return ea.localeCompare(eb);
+  });
+}
+
 function renderContract() {
   const contractTab = document.getElementById('contractTab');
   if (!contractTab || !_contractAll) return;
@@ -6925,53 +7013,54 @@ function renderContract() {
     bySa[sa].push({ v, l });
   });
 
-  const sections = Object.entries(bySa).map(([sa, contracts]) => {
-    // Root card: Material별 Order·수량·기간·상태·ACV 1줄 요약.
-    const materialRows = contracts.map(({ v: c, l }) => {
-      const acv = c.Active_ACV_Restricted || c.ACV || 0;
+  const today = new Date().toISOString().slice(0, 10);
+  const eur0 = (n) => `€${Number(n).toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+
+  // SA 그룹은 '가장 임박한 만료' 순. 그룹 내 계약도 만료 오름차순.
+  const saEntries = Object.entries(bySa).map(([sa, contracts]) => {
+    sortContractsByExpiry(contracts);
+    const soonest = String((contracts[0]?.v || {}).Contract_End_Date_Item_ || '').slice(0, 10) || '9999-99-99';
+    return { sa, contracts, soonest };
+  }).sort((a, b) => a.soonest.localeCompare(b.soonest));
+
+  const sections = saEntries.map(({ sa, contracts }) => {
+    // SA별 소계(ACV/TCV). 수량은 단위가 제각각이라 합산 무의미 → 제외.
+    const subtotal = contracts.reduce((acc, { v: c }) => {
+      acc.acv += contractAcv(c); acc.tcv += contractTcv(c); return acc;
+    }, { acv: 0, tcv: 0 });
+
+    // 카드 2줄: ① 제품명 + Qty·ACV·TCV 칩 ② 기간+D-nn + Order/Initial(ICP 딥링크). 드릴다운·Type·상태 제거.
+    const blocks = [
+      { kind: 'kv', rows: [{ label: '합계', value: `ACV ${eur0(subtotal.acv)} · TCV ${eur0(subtotal.tcv)}`, tone: 'ok' }] },
+    ];
+
+    contracts.forEach(({ v: c, l }) => {
       const name = l.MaterialID || c.MaterialID || '-';
-      const order = c.Order || c.InitialOrder || '-';
-      const qty = Number(c.Quantity || 0).toLocaleString('en-US');
       const start = (c.Contract_Start_Date_Item_ || '').slice(0, 10) || '?';
       const end = (c.Contract_End_Date_Item_ || '').slice(0, 10) || '?';
-      const status = c.Status || '-';
-      return {
-        label: `${name} (Order ${order})`,
-        value: `Qty ${qty} · ${start} ~ ${end} · ${status} · ACV €${Number(acv).toLocaleString('en-US', { maximumFractionDigits: 0 })}`
-      };
+      const badge = contractExpiryBadge(c.Contract_End_Date_Item_, today);
+      const qty = Number(c.Quantity || 0);
+      blocks.push({
+        kind: 'contractCard',
+        name,
+        qty: qty ? qty.toLocaleString('en-US') : '',
+        badge,
+        acv: eur0(contractAcv(c)),
+        tcv: eur0(contractTcv(c)),
+        period: `${start} ~ ${end}`,
+        order: c.Order || '',
+        orderUrl: contractOrderUrl(c.Order, 'order'),
+        initialOrder: (c.InitialOrder && c.InitialOrder !== c.Order) ? c.InitialOrder : '',
+        initialOrderUrl: (c.InitialOrder && c.InitialOrder !== c.Order) ? contractOrderUrl(c.InitialOrder, 'initial') : '',
+      });
     });
-
-    // Detail panel: 계약 상세 전체 필드. Order/Initial Order 포함(기본화면↔상세 매핑용).
-    const detailSections = contracts.map(({ v: c, l }) => ({
-      title: `${l.MaterialID || c.MaterialID || '-'} (Order ${c.Order || c.InitialOrder || '-'})`,
-      blocks: [
-        {
-          kind: 'kv',
-          rows: [
-            { label: 'Order ID', value: c.Order || '-' },
-            { label: 'Initial Order', value: c.InitialOrder || '-' },
-            { label: 'Type', value: l.SalesDocumentType || c.SalesDocumentType || '-' },
-            { label: 'Status', value: c.Status || '-' },
-            { label: 'Start', value: c.Contract_Start_Date_Item_ || '-' },
-            { label: 'End', value: c.Contract_End_Date_Item_ || '-' },
-            { label: 'Quantity', value: (c.Quantity || 0).toLocaleString('en-US') },
-            { label: 'ACV', value: `€${Number(c.Active_ACV_Restricted || c.ACV || 0).toLocaleString('en-US')}` },
-            { label: 'TCV', value: `€${Number(c.TCV_Restricted || c.TCV || 0).toLocaleString('en-US')}` }
-          ]
-        }
-      ]
-    }));
 
     return {
       title: `계약 — ${sa}`,
       group: 'contract',
       sa,
-      copyable: true, // 메일 복사(섹션 단위, 드릴다운 제외)
-      blocks: [
-        { kind: 'kv', rows: materialRows },
-        { kind: 'text', text: `계약 ${contracts.length}건 (클릭하여 상세)` }
-      ],
-      detail: { heading: `${sa} — 계약`, sections: detailSections }
+      copyable: true, // 메일 복사(SA 그룹 단위 — 소계+계약 전부 포함)
+      blocks,
     };
   });
 
