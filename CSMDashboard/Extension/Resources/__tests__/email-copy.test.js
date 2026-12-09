@@ -35,6 +35,10 @@ console.log('[2] Opp / Insight / 래퍼 / 텍스트판');
 const opp = EC.oppToEmailHtml({ id: '306426721', url: 'https://x/#/Opportunity/306426721', type: 'Cloud', desc: 'CR13 <x>', drm: 'Upside', status: 'In process', acv: '€649,021.63', yq: '2026-Q4', closing: '2026-12-18' });
 t('Opp: ID 링크·타입·필드 전부', /<a href="https:\/\/x\/#\/Opportunity\/306426721"[^>]*>306426721<\/a>/.test(opp) && opp.includes('Cloud') && opp.includes('€649,021.63') && opp.includes('2026-Q4') && opp.includes('2026-12-18'));
 t('Opp: 설명 이스케이프', opp.includes('CR13 &lt;x&gt;'));
+// 확장필드(owner/origin/phase/dealScore/upside/adrm) 포함 + DRM·Score 이중이스케이프 방지
+const opp2 = EC.oppToEmailHtml({ id: '1', url: 'https://x/1', type: 'Cloud', desc: 'd', drm: 'Upside & More', dealScore: '100', status: 'In process', acv: '€100', closing: '2026-12-31', owner: 'Alice Lee', origin: 'Campaign', phase: 'E - Consider', upside: '€72,612 (71.8%)', adrm: '€0 (0%)' });
+t('Opp: 확장필드 표시', opp2.includes('Alice Lee') && opp2.includes('Campaign') && opp2.includes('E - Consider') && opp2.includes('71.8%'));
+t('Opp: DRM·Score 단일 이스케이프(이중 아님)', opp2.includes('Upside &amp; More · 100') && !opp2.includes('&amp;amp;'));
 const ins = EC.insightToEmailHtml(['첫 줄입니다.', '둘째 줄입니다.'], '근거: ONE360');
 t('Insight: 제목·줄·근거', ins.includes('AI Insight') && ins.includes('• 첫 줄입니다.') && ins.includes('근거: ONE360'));
 t('Insight 없음 → 빈 문자열', EC.insightToEmailHtml([], 'x') === '');

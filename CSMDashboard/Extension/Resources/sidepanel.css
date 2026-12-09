@@ -1317,63 +1317,154 @@ select {
 .opp-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 8px;
+  gap: 10px;
+  padding: 10px;
 }
 
 .opp-item {
-  background: var(--badge-bg);
+  background: var(--card-bg, #fff);
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 8px 10px;
+  border-radius: 8px;
+  padding: 11px 12px 10px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 7px;
   font-size: 12px;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+  position: relative;
 }
 
-.opp-row {
+/* 헤더: ID 링크 + type 배지 + Phase 배지 */
+.opp-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  padding-right: 28px; /* 복사 버튼 자리 */
+}
+
+.opp-desc {
+  color: var(--text-primary);
+  font-weight: 600;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+/* 메트릭 칩 행 */
+.opp-chips {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
 
-.opp-desc {
+.opp-chip {
+  display: inline-flex;
+  align-items: center;
+  background: var(--badge-bg, #f1f5f9);
   color: var(--text-primary);
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-size: 11px;
   font-weight: 500;
-  font-size: 11.5px;
-  line-height: 1.3;
+  white-space: nowrap;
 }
+
+.opp-chip-acv {
+  background: #eef4ff;
+  color: #1d4ed8;
+  font-weight: 700;
+}
+
+.opp-chip-date {
+  color: var(--text-muted);
+  background: transparent;
+  padding-left: 0;
+}
+
+/* 담당/성격 메타 라인 */
+.opp-metas {
+  display: flex;
+  align-items: center;
+  gap: 4px 14px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text-primary);
+}
+
+.opp-meta { display: inline-flex; align-items: baseline; gap: 4px; }
 
 .opp-label {
   color: var(--text-muted);
-  font-size: 10.5px;
-  min-width: 40px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
 }
 
 .opp-id-link {
   color: var(--brand);
   text-decoration: none;
-  font-weight: 600;
-  font-size: 12px;
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.01em;
 }
 
-.opp-id-link:hover {
-  text-decoration: underline;
-}
+.opp-id-link:hover { text-decoration: underline; }
 
 .opp-badge {
-  font-size: 10px;
-  padding: 1px 5px;
+  font-size: 9.5px;
+  padding: 1px 6px;
   border-radius: 3px;
-  font-weight: 600;
+  font-weight: 700;
   text-transform: uppercase;
+  letter-spacing: 0.03em;
 }
 
 .opp-type-cloud   { background: #dbeafe; color: #1d4ed8; }
 .opp-type-onprem  { background: #fef3c7; color: #92400e; }
 .opp-type-service { background: #d1fae5; color: #065f46; }
+
+/* Phase(Sales Stage) 배지 */
+.opp-phase-badge {
+  font-size: 10.5px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  font-weight: 600;
+  background: #f3f0ff;
+  color: #5b3cc4;
+  border: 1px solid #e3dcff;
+  white-space: nowrap;
+}
+
+/* 접힘 상세 */
+.opp-detail-toggle {
+  align-self: flex-start;
+  background: none;
+  border: none;
+  color: var(--brand);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 0;
+  margin-top: 1px;
+}
+.opp-detail-toggle:hover { text-decoration: underline; }
+
+.opp-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 9px;
+  background: var(--badge-bg, #f8fafc);
+  border-radius: 6px;
+  font-size: 11.5px;
+}
+
+/* [hidden] 기본 스타일을 display:flex 가 덮어쓰므로 명시적으로 숨김 처리(Codex P1). */
+.opp-detail[hidden] { display: none; }
+
+.opp-detail-row { display: flex; align-items: baseline; gap: 6px; }
 
 /* ── Downtime 탭 (크롬 확장에서 이식) ─────────────────────────────── */
 .downtime-summary {

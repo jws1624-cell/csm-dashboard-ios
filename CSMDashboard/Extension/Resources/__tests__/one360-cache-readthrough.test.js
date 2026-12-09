@@ -160,6 +160,33 @@ test('adaptOpps: 빈 입력 안전', () => {
   assert.strictEqual(RT.adaptOpps(null).length, 0);
 });
 
+test('adaptOpps: 확장 업무필드(Owner/Phase/Origin/DealScore/Impact) 있으면 전달, 없으면 생략', () => {
+  const rich = RT.adaptOpps([{
+    'Type': 'Cloud', 'Opp ID': 'OPP-C9', 'Description': 'rich', 'DRM Category': 'Upside',
+    'Status': 'In process', 'New ACV (EUR)': 100, 'Year/Quarter': '2026-Q4', 'Closing Date': '2026-12-31',
+    'Owner': 'Alice Lee', 'Phase': 'E - Consider', 'Origin': 'Campaign', 'Deal Score': 100,
+    'Upside Impact ACV': 72612.06, 'Upside Impact %': 0.7178,
+    'aDRM Impact ACV': 0, 'aDRM Impact %': 0,
+  }]);
+  const r = rich[0];
+  assert.strictEqual(r.Owner, 'Alice Lee');
+  assert.strictEqual(r.Phase, 'E - Consider');
+  assert.strictEqual(r.Origin, 'Campaign');
+  assert.strictEqual(r['Deal Score'], 100);
+  assert.strictEqual(r['Upside Impact ACV'], 72612.06);
+  assert.strictEqual(r['Upside Impact %'], 0.7178);
+  assert.strictEqual(r['aDRM Impact ACV'], 0);
+  assert.strictEqual(r['aDRM Impact %'], 0);
+
+  const lean = RT.adaptOpps([{
+    'Type': 'Cloud', 'Opp ID': 'OPP-C8', 'Description': 'lean', 'DRM Category': 'Upside',
+    'Status': 'In process', 'New ACV (EUR)': 50, 'Year/Quarter': '2026-Q4', 'Closing Date': '2026-12-31',
+  }])[0];
+  assert.ok(!('Owner' in lean));
+  assert.ok(!('Phase' in lean));
+  assert.ok(!('Deal Score' in lean));
+});
+
 // ─────────────────────────── adaptCacv ───────────────────────────
 test('adaptCacv: 필드 역매핑 + _saBucket + null cACV 보존 + _fresh', () => {
   const rows = RT.adaptCacv(CACV_FIXTURE, saBucketOf);

@@ -71,11 +71,22 @@
   function oppToEmailHtml(o) {
     const id = o.id ? (o.url ? `<a href="${esc(o.url)}" style="color:#0b4f9c;font-weight:700;">${esc(o.id)}</a>` : `<b>${esc(o.id)}</b>`) : '-';
     const f = (k, v) => `<span style="${S.label}">${esc(k)}</span>${esc(v || '-')}`;
-    return `<div style="${S.opp}"><div>${id}<span style="${S.badge}">${esc(o.type || '')}</span></div>`
+    // 값 있는 필드만 넣는 선택적 라인(결측은 생략 — 화면 방어 렌더와 동일).
+    const line = (pairs) => {
+      const cells = pairs.filter(([, v]) => v !== undefined && v !== null && v !== '')
+        .map(([k, v]) => f(k, v));
+      return cells.length ? `<div>${cells.join('&nbsp;&nbsp;')}</div>` : '';
+    };
+    const phaseBadge = o.phase ? `<span style="${S.badge}">${esc(o.phase)}</span>` : '';
+    // drmCell 은 원문 문자열로 조합 — 최종 출력(line→f→esc)에서 한 번만 이스케이프(이중이스케이프 방지).
+    const drmCell = o.drm ? (o.dealScore ? `${o.drm} · ${o.dealScore}` : o.drm) : '';
+    return `<div style="${S.opp}"><div>${id}<span style="${S.badge}">${esc(o.type || '')}</span>${phaseBadge}</div>`
       + `<div style="margin:2px 0;">${esc(o.desc || '-')}</div>`
-      + `<div>${f('DRM', o.drm)}&nbsp;&nbsp;${f('Status', o.status)}</div>`
-      + `<div>${f('ACV', o.acv)}&nbsp;&nbsp;${f('YQ', o.yq)}</div>`
-      + `<div>${f('Closing', o.closing)}</div></div>`;
+      + line([['ACV', o.acv], ['Closing', o.closing], ['YQ', o.yq]])
+      + line([['DRM', drmCell], ['Status', o.status]])
+      + line([['Owner', o.owner], ['Origin', o.origin]])
+      + line([['Upside', o.upside], ['aDRM', o.adrm]])
+      + `</div>`;
   }
   function wrapEmail(inner, heading) {
     return `<div style="${S.wrap}">` + (heading ? `<div style="${S.heading}">${esc(heading)}</div>` : '') + inner + '</div>';

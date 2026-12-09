@@ -6160,6 +6160,74 @@ function resetRootPanel(group, heading, sections) {
 // ── ONE360 Opp 탭 (크롬 확장에서 이식) ──────────────────────────────────────
 const HARMONY_OPP_URL = 'https://sapit-home-prod-004.launchpad.cfapps.eu10.hana.ondemand.com/site#harmonyquote-Display?sap-ui-app-id-hint=1ff99794-b150-4e6d-ad32-d960c79f9a7a&/Opportunity/';
 
+// Opp row 에서 _type(Cloud/OnPrem/Service)별로 논리 필드를 꺼낸다.
+//   공통 raw 키(PHASE/ORIGIN/OWNER/DEAL_SCORE/UPSIDE·ADRM IMPACT)는 세 type 동일(라이브 응답 기준).
+//   id/desc/drm/status/acv/closing/yq 만 type별 alias 키가 달라 분기한다(캐시 adaptOpps 호환).
+//   캐시 경로(adaptOpps)는 확장 raw 키를 담지 않을 수 있으므로 "없으면 null" 로 방어적으로 읽는다.
+function oppFields(row) {
+  const t = (row && row._type) || '';
+  const pick = (...keys) => {
+    for (const k of keys) { const v = row[k]; if (v !== undefined && v !== null && v !== '') return v; }
+    return null;
+  };
+  // 0 이 유효값인 수치 필드는 '' 만 결측으로 보고 0 은 보존한다.
+  const num = (...keys) => {
+    for (const k of keys) { const v = row[k]; if (v !== undefined && v !== null && v !== '') return v; }
+    return null;
+  };
+  return {
+    type: t,
+    id: pick(t === 'Service' ? 'Opportunity_ID' : 'OpportunityID', 'OPPORTUNITY_ID'),
+    desc: pick(t === 'Service' ? 'Opportunity_Description' : 'OpportunityDescription', 'OPPORTUNITY'),
+    drm: pick(t === 'Service' ? 'DRM_Category' : 'DRMCategory', 'DRM_CATEGORY'),
+    status: pick(t === 'Service' ? 'Opp_Status' : 'OppStatus', 'OPPORTUNITY_STATUS'),
+    acv: num(
+      t === 'Cloud' ? 'Cloud_New_ACV_Financial_Restricted'
+        : t === 'OnPrem' ? 'RevenueUnweightedAfterSplit_MC_Financial_Restricted'
+          : 'Restricted_ACV_Travel_curr_',
+      // 라이브 raw 폴백
+      t === 'Cloud' ? 'CLOUD_NEW_ACV_FLEX_FINANCIAL_RESTRICTED'
+        : t === 'OnPrem' ? 'REVENUE_UNWEIGHTED_AFTER_SPLIT_MC_EUR_FINANCIAL_RESTRICTED'
+          : 'ACV_TRAVEL_FLEX_FINANCIAL_RESTRICTED'),
+    closing: pick(
+      t === 'Service' ? 'Opportunity_Closing_Date' : t === 'Cloud' ? 'ClosingDateFactSource' : 'ClosingDate',
+      'CLOSING_DATE'),
+    yq: pick(t === 'Service' ? 'Year_Quarter_YYYY_Q_Q' : 'Year_Quarter', 'CLOSING_YEAR_QUARTER', 'YEAR_QUARTER'),
+    // 확장 필드(공통 raw 키 + alias 폴백) — 캐시엔 없을 수 있음
+    owner: pick('OppOwner', 'Opp_Owner', 'OPPORTUNITY_OWNER', 'Owner'),
+    ownerUserId: pick('OPPORTUNITY_OWNER_USER_ID'),
+    origin: pick('OPPORTUNITY_ORIGIN', 'Origin'),
+    phase: pick('OPPORTUNITY_PHASE', 'Phase'),
+    dealScore: num('DEAL_SCORE', 'Deal Score'),
+    upsideAcv: num('UPSIDE_IMPACT_ACV_FLEX_FINANCIAL_RESTRICTED', 'Upside Impact ACV'),
+    upsidePct: num('UPSIDE_IMPACT_PERCENT_FINANCIAL_RESTRICTED', 'Upside Impact %'),
+    adrmAcv: num('ADRM_IMPACT_ACV_FLEX_FINANCIAL_RESTRICTED', 'aDRM Impact ACV'),
+    adrmPct: num('ADRM_IMPACT_PERCENT_FINANCIAL_RESTRICTED', 'aDRM Impact %'),
+    product: pick('logical-product-list-1'),
+    distChannel: pick('DISTRIBUTION_CHANNEL'),
+    svcAcctMgr: pick('SERVICES_ACCOUNT_MANAGER'),
+    execSponsor: pick('EXECUTIVE_SPONSOR'),
+    lastChange: pick('LAST_CHANGE_DATE'),
+  };
+}
+
+// Opp 전용 수치 포맷 헬퍼(0 유효값 보존, 결측이면 null) — 전역 fmtEur(결측시 '—')와 이름 충돌 회피.
+function fmtEurOpp(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  if (!isFinite(n)) return null;
+  return '€' + n.toLocaleString();
+}
+function fmtPctOpp(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  if (!isFinite(n)) return null;
+  // ONE360 UPSIDE/ADRM_IMPACT_PERCENT 는 0~1 소수 비율(HAR 실증: 0.7178, 0.0).
+  //   값 크기로 단위를 추정하면 1.2→1.2%처럼 뒤바뀌므로 항상 *100 로 고정 환산(Codex P2).
+  const pct = n * 100;
+  return (Math.round(pct * 10) / 10) + '%';
+}
+
 function renderOpp(rows) {
   const panel = document.getElementById('oppTab');
   if (!panel) return;
@@ -6171,18 +6239,11 @@ function renderOpp(rows) {
 
   const today = new Date().toISOString().slice(0, 10); // 'YYYY-MM-DD'
 
-  // closing date 추출 헬퍼
-  const getClosing = row => {
-    const t = row._type || '';
-    return t === 'Service' ? (row.Opportunity_Closing_Date || '')
-         : t === 'Cloud'   ? (row.ClosingDateFactSource || '')
-         : (row.ClosingDate || '');
-  };
-
   // 오늘 이후 closing인 행만, closing 오름차순 정렬
   const future = rows
-    .filter(row => { const c = getClosing(row); return c && c >= today; })
-    .sort((a, b) => getClosing(a).localeCompare(getClosing(b)));
+    .map(row => ({ row, f: oppFields(row) }))
+    .filter(({ f }) => f.closing && f.closing >= today)
+    .sort((a, b) => String(a.f.closing).localeCompare(String(b.f.closing)));
 
   if (future.length === 0) {
     panel.innerHTML = '<div class="overview-section"><div class="overview-section-body">예정된 Opp 없음</div></div>';
@@ -6191,29 +6252,77 @@ function renderOpp(rows) {
 
   let html = '<div class="opp-list">';
   const copyData = []; // 메일 복사용(카드 순서와 같은 인덱스)
-  for (const row of future) {
-    const type = row._type || '';
-    const oppId = type === 'Service' ? (row.Opportunity_ID || '') : (row.OpportunityID || '');
-    const desc = type === 'Service' ? (row.Opportunity_Description || '') : (row.OpportunityDescription || '');
-    const drm = type === 'Service' ? (row.DRM_Category || '') : (row.DRMCategory || '');
-    const status = type === 'Service' ? (row.Opp_Status || '') : (row.OppStatus || '');
-    const acvRaw = type === 'Cloud' ? row.Cloud_New_ACV_Financial_Restricted
-                 : type === 'OnPrem' ? row.RevenueUnweightedAfterSplit_MC_Financial_Restricted
-                 : row.Restricted_ACV_Travel_curr_;
-    const closingDate = getClosing(row);
-    const yq = type === 'Service' ? (row.Year_Quarter_YYYY_Q_Q || '') : (row.Year_Quarter || '');
+  for (const { f } of future) {
+    const type = f.type || '';
+    const oppId = f.id || '';
     const oppLink = oppId
       ? `<a href="${HARMONY_OPP_URL}${encodeURIComponent(oppId)}" target="_blank" class="opp-id-link">${escHtml(oppId)}</a>`
-      : '-';
-    const acvFmt = acvRaw != null && acvRaw !== '' ? `€${Number(acvRaw).toLocaleString()}` : '-';
-    copyData.push({ id: oppId, url: oppId ? HARMONY_OPP_URL + encodeURIComponent(oppId) : '', type, desc, drm, status,
-      acv: acvFmt, yq, closing: closingDate });
+      : '<span class="opp-id-link" style="color:var(--text-muted)">-</span>';
+    const acvFmt = fmtEurOpp(f.acv);
+    const upsideAcvFmt = fmtEurOpp(f.upsideAcv);
+    const upsidePctFmt = fmtPctOpp(f.upsidePct);
+    const adrmAcvFmt = fmtEurOpp(f.adrmAcv);
+    const adrmPctFmt = fmtPctOpp(f.adrmPct);
+
+    // Phase(Sales Stage) 배지 — 있으면 헤더에 표시
+    const phaseBadge = f.phase
+      ? `<span class="opp-phase-badge">${escHtml(f.phase)}</span>` : '';
+
+    // 메트릭 칩(값 있는 것만) — ACV / DRM·Score / Closing
+    const chips = [];
+    if (acvFmt) chips.push(`<span class="opp-chip opp-chip-acv">${escHtml(acvFmt)}</span>`);
+    if (f.drm) {
+      const score = f.dealScore !== null ? ` · ${escHtml(String(f.dealScore))}` : '';
+      chips.push(`<span class="opp-chip">${escHtml(f.drm)}${score}</span>`);
+    }
+    if (f.closing) chips.push(`<span class="opp-chip opp-chip-date">📅 ${escHtml(f.closing)}${f.yq ? ` (${escHtml(f.yq)})` : ''}</span>`);
+
+    // 담당/성격 라인(값 있는 것만)
+    const meta = [];
+    if (f.owner) meta.push(`<span class="opp-meta"><span class="opp-label">Owner</span>${escHtml(f.owner)}</span>`);
+    if (f.origin) meta.push(`<span class="opp-meta"><span class="opp-label">Origin</span>${escHtml(f.origin)}</span>`);
+    if (f.status) meta.push(`<span class="opp-meta"><span class="opp-label">Status</span>${escHtml(f.status)}</span>`);
+
+    // 접힘 상세(Upside/aDRM Impact, 제품, 채널 등) — 표시할 게 있을 때만 토글 노출
+    const detailRows = [];
+    if (upsideAcvFmt || upsidePctFmt) {
+      const parts = [upsideAcvFmt, upsidePctFmt ? `(${upsidePctFmt})` : null].filter(Boolean).join(' ');
+      detailRows.push(`<div class="opp-detail-row"><span class="opp-label">Upside Impact</span>${escHtml(parts)}</div>`);
+    }
+    if (adrmAcvFmt || adrmPctFmt) {
+      const parts = [adrmAcvFmt, adrmPctFmt ? `(${adrmPctFmt})` : null].filter(Boolean).join(' ');
+      detailRows.push(`<div class="opp-detail-row"><span class="opp-label">aDRM Impact</span>${escHtml(parts)}</div>`);
+    }
+    const prod = Array.isArray(f.product) ? f.product.join(', ') : f.product;
+    if (prod) {
+      detailRows.push(`<div class="opp-detail-row"><span class="opp-label">Product</span>${escHtml(prod)}</div>`);
+    }
+    if (f.distChannel) detailRows.push(`<div class="opp-detail-row"><span class="opp-label">Channel</span>${escHtml(f.distChannel)}</div>`);
+    if (f.svcAcctMgr) detailRows.push(`<div class="opp-detail-row"><span class="opp-label">Svc Mgr</span>${escHtml(f.svcAcctMgr)}</div>`);
+    if (f.execSponsor) detailRows.push(`<div class="opp-detail-row"><span class="opp-label">Exec Sponsor</span>${escHtml(f.execSponsor)}</div>`);
+    if (f.lastChange) detailRows.push(`<div class="opp-detail-row"><span class="opp-label">Last Change</span>${escHtml(f.lastChange)}</div>`);
+
+    const detailBlock = detailRows.length
+      ? `<button class="opp-detail-toggle" type="button" aria-expanded="false">상세 ▾</button>
+         <div class="opp-detail" hidden>${detailRows.join('')}</div>`
+      : '';
+
+    copyData.push({
+      id: oppId, url: oppId ? HARMONY_OPP_URL + encodeURIComponent(oppId) : '', type,
+      desc: f.desc || '', drm: f.drm || '', status: f.status || '',
+      acv: acvFmt || '-', yq: f.yq || '', closing: f.closing || '',
+      owner: f.owner || '', origin: f.origin || '', phase: f.phase || '',
+      dealScore: f.dealScore !== null ? String(f.dealScore) : '',
+      upside: (upsideAcvFmt || upsidePctFmt) ? [upsideAcvFmt, upsidePctFmt ? `(${upsidePctFmt})` : ''].filter(Boolean).join(' ') : '',
+      adrm: (adrmAcvFmt || adrmPctFmt) ? [adrmAcvFmt, adrmPctFmt ? `(${adrmPctFmt})` : ''].filter(Boolean).join(' ') : '',
+    });
+
     html += `<div class="opp-item has-copy-btn" data-copy-idx="${copyData.length - 1}">
-      <div class="opp-row">${oppLink}<span class="opp-badge opp-type-${escHtml(type.toLowerCase())}">${escHtml(type)}</span></div>
-      <div class="opp-row opp-desc">${escHtml(desc || '-')}</div>
-      <div class="opp-row"><span class="opp-label">DRM</span>${escHtml(drm || '-')}&nbsp;&nbsp;<span class="opp-label">Status</span>${escHtml(status || '-')}</div>
-      <div class="opp-row"><span class="opp-label">ACV</span>${escHtml(acvFmt)}&nbsp;&nbsp;<span class="opp-label">YQ</span>${escHtml(yq || '-')}</div>
-      <div class="opp-row"><span class="opp-label">Closing</span>${escHtml(closingDate || '-')}</div>
+      <div class="opp-head">${oppLink}<span class="opp-badge opp-type-${escHtml(type.toLowerCase())}">${escHtml(type)}</span>${phaseBadge}</div>
+      <div class="opp-desc">${escHtml(f.desc || '-')}</div>
+      ${chips.length ? `<div class="opp-chips">${chips.join('')}</div>` : ''}
+      ${meta.length ? `<div class="opp-metas">${meta.join('')}</div>` : ''}
+      ${detailBlock}
     </div>`;
   }
   html += '</div>';
@@ -6222,6 +6331,16 @@ function renderOpp(rows) {
   panel.querySelectorAll('.opp-item[data-copy-idx]').forEach(el => {
     const o = copyData[Number(el.dataset.copyIdx)];
     if (o) el.appendChild(makeCopyButton(() => EmailCopy.wrapEmail(EmailCopy.oppToEmailHtml(o), `${selectedAccountLabel()} — Opp`)));
+  });
+  // 상세 토글(접힘/펼침)
+  panel.querySelectorAll('.opp-detail-toggle').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const detail = btn.nextElementSibling;
+      if (!detail) return;
+      const open = detail.hasAttribute('hidden');
+      if (open) { detail.removeAttribute('hidden'); btn.setAttribute('aria-expanded', 'true'); btn.textContent = '상세 ▴'; }
+      else { detail.setAttribute('hidden', ''); btn.setAttribute('aria-expanded', 'false'); btn.textContent = '상세 ▾'; }
+    });
   });
 }
 

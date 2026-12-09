@@ -187,6 +187,17 @@
           row.ClosingDate = closing;
         }
       }
+      // 확장 업무 필드(relay 재생성 후 summary 에 포함) — renderOpp oppFields 의 평평한 폴백 키로 그대로 전달.
+      //   구 캐시엔 없을 수 있으므로 "값이 있을 때만" 심는다(없으면 renderOpp 가 생략 → 방어 렌더).
+      var put = function (key, val) { if (val !== undefined && val !== null && val !== '') row[key] = val; };
+      put('Owner', o['Owner']);
+      put('Phase', o['Phase']);
+      put('Origin', o['Origin']);
+      put('Deal Score', o['Deal Score']);
+      put('Upside Impact ACV', o['Upside Impact ACV']);
+      put('Upside Impact %', o['Upside Impact %']);
+      put('aDRM Impact ACV', o['aDRM Impact ACV']);
+      put('aDRM Impact %', o['aDRM Impact %']);
       return row;
     });
     return tagFresh(rows);
