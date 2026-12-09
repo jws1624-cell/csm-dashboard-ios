@@ -3704,6 +3704,26 @@ async function submitMcc(c, backdrop) {
 
 // ── 자동완성 ─────────────────────────────────────────────────────────
 let acTimer = null;
+// 자동완성 드롭다운 클릭 위임 핸들러(순수·주입형). init 에서 #autocomplete 에 1회 바인딩.
+//   개별 항목 리스너 대신 위임 → handleAccountInput 의 innerHTML 재설정에도 리스너가 안 깨진다.
+//   deps: { getAc, getInput, searchUnified, searchCaseDirectly, doSearch }
+function handleAutocompleteClick(target, deps) {
+  const item = target && target.closest && target.closest('.autocomplete-item');
+  if (!item) return; // 항목 밖 클릭 → no-op(드롭다운 유지)
+  const ac = deps.getAc();
+  if (ac && ac.classList) ac.classList.add('hidden');
+  if (item.classList.contains('autocomplete-unified')) {
+    const q = item.dataset.q || '';
+    if (item.dataset.direct === '1') deps.searchCaseDirectly(q); // 케이스 직접 조회
+    else deps.searchUnified(q);                                   // 통합검색
+  } else {
+    const cleanName = (item.dataset.name || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+    const input = deps.getInput();
+    if (input) input.value = cleanName;
+    deps.doSearch([item.dataset.crmid], cleanName);              // 고객사 후보 선택
+  }
+}
+
 async function handleAccountInput(e) {
   const q = e.target.value.trim();
   const ac = document.getElementById('autocomplete');
@@ -3718,15 +3738,13 @@ async function handleAccountInput(e) {
     ac.style.top = (rect.bottom + 4) + 'px';
     ac.style.left = rect.left + 'px';
     ac.style.width = rect.width + 'px';
-    ac.innerHTML = `<div class="autocomplete-item autocomplete-unified" data-q="${escHtml(q)}">
+    // data-direct="1": 위임 핸들러(handleAutocompleteClick)가 searchCaseDirectly 로 분기하는 표식.
+    ac.innerHTML = `<div class="autocomplete-item autocomplete-unified" data-q="${escHtml(q)}" data-direct="1">
       <div class="autocomplete-name">🔍 <strong>${escHtml(q)}</strong> ${t('searchDirectLabel')}</div>
       <div class="autocomplete-id">${t('searchDirectHint')}</div>
     </div>`;
     ac.classList.remove('hidden');
-    ac.querySelector('.autocomplete-unified').addEventListener('click', () => {
-      ac.classList.add('hidden');
-      searchCaseDirectly(q);
-    });
+    // 개별 리스너 없음 — init 의 ac 위임 리스너가 처리(innerHTML 재설정에도 안 깨짐).
     return;
   }
 
@@ -3736,16 +3754,13 @@ async function handleAccountInput(e) {
   ac.style.left = rect.left + 'px';
   ac.style.width = rect.width + 'px';
 
-  // 즉시: 통합검색 힌트
+  // 즉시: 통합검색 힌트 (data-direct 없음 → 위임 핸들러가 searchUnified 로 분기)
   ac.innerHTML = `<div class="autocomplete-item autocomplete-unified" data-q="${escHtml(q)}">
     <div class="autocomplete-name">🔍 <strong>${escHtml(q)}</strong> ${t('searchUnifiedLabel')}</div>
     <div class="autocomplete-id">${t('searchUnifiedHint')}</div>
   </div>`;
   ac.classList.remove('hidden');
-  ac.querySelector('.autocomplete-unified').addEventListener('click', () => {
-    ac.classList.add('hidden');
-    searchUnified(q);
-  });
+  // 개별 리스너 없음 — init 의 ac 위임 리스너가 처리. 아래에서 고객사 후보를 innerHTML 로 덧그려도 안 깨짐.
 
   // 텍스트 입력 시: 고객사명 실시간 후보도 추가
   if (!/^\d+$/.test(q)) {
@@ -3776,18 +3791,11 @@ async function handleAccountInput(e) {
           </div>`;
         }).join('');
 
-        // 통합검색 힌트 아래에 고객사 후보 추가
+        // 통합검색 힌트 아래에 고객사 후보 추가. innerHTML 재설정으로 통합검색 항목 노드가 새로 생겨도
+        //   리스너는 ac 위임이라 안 깨진다(과거엔 여기서 개별 리스너가 소실돼 통합검색 클릭 무반응이었음).
         const existing = ac.innerHTML;
         ac.innerHTML = existing + itemsHtml;
-
-        ac.querySelectorAll('.autocomplete-item:not(.autocomplete-unified)').forEach(item => {
-          item.addEventListener('click', () => {
-            const cleanName = (item.dataset.name || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
-            document.getElementById('accountInput').value = cleanName;
-            ac.classList.add('hidden');
-            doSearch([item.dataset.crmid], cleanName);
-          });
-        });
+        // 개별 리스너 없음 — 각 항목의 data-crmid/data-name 을 init 의 ac 위임 핸들러가 읽어 doSearch.
       } catch { /* 무시 */ }
     }, 300);
   }
@@ -4214,6 +4222,12 @@ async function init() {
   };
 
   document.getElementById('accountInput').addEventListener('input', handleAccountInput);
+  // 자동완성 드롭다운 클릭은 이벤트 위임(ac 에 1개). handleAccountInput 의 innerHTML 재설정에도 안 깨짐.
+  document.getElementById('autocomplete').addEventListener('click', (e) => handleAutocompleteClick(e.target, {
+    getAc: () => document.getElementById('autocomplete'),
+    getInput: () => document.getElementById('accountInput'),
+    searchUnified, searchCaseDirectly, doSearch,
+  }));
   document.getElementById('accountInput').addEventListener('keydown', e => {
     if (e.key === 'Enter') document.getElementById('btnSearch').click();
     if (e.key === 'Escape') document.getElementById('autocomplete').classList.add('hidden');
