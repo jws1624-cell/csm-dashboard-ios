@@ -3977,6 +3977,10 @@ async function init() {
       console.error('[CSM] Start tab render failed:', error);
     }
 
+    // 패널이 재로드된 경우(장시간 방치/SSO 재인증 후 Chrome/Safari 재로드) 보던 고객사·탭으로 복귀.
+    //   시작탭은 뒤에 깔려 있어 ← 로 돌아갈 수 있다. (Chrome 원본 이식, iOS 포팅)
+    restoreLastView();
+
     // Notifications 제거(모바일): 로드 시 ITSM 케이스 폴링(checkUpdatesBackground)을 하지 않는다.
     // 세션 없을 때 저장 케이스 N개가 동시에 itsmFetch→probe(401)를 찍어 콘솔을 도배하고
     // storage quota를 넘기던 원인. 알림 기능 자체를 모바일에서 뺀다.
@@ -4154,6 +4158,7 @@ async function init() {
       if (!_selectedAccount) return;
       _accountDetailTab = tab.dataset.tab;
       _lastDetailTab = _accountDetailTab; // 🔧 2026-12-08(크롬 동형): 직접 고른 탭 → 고객사 전환 시 복원 대상
+      persistLastView(); // 패널 재로드 시 이 탭으로 복원(Chrome 원본 이식)
       _detailTabClickSeq++;
       applyDetailTabVisibility();
       resetMainScroll(); // 🔧 2026-12-08: 탭 전환 시 이전 탭 스크롤 위치 잔존 방지
@@ -6755,10 +6760,50 @@ function _detailLoaderFor(tab) {
   return null;
 }
 
+// ── 보던 화면 저장/복원 (Chrome 원본 이식, iOS 포팅) ─────────────────────
+// 장시간 방치/SSO 재인증 후 패널 문서가 재로드되면 메모리의 _selectedAccount/_accountDetailTab 이
+//   사라져 시작탭(담당자 목록)으로 돌아갔다. 보던 고객사·탭을 storage 에 두고 30분 내 재로드면 복원한다.
+// ⚠️ iOS 차이: Safari 확장은 storage.session 미지원 → browserAPI.storage.local(영속) 사용.
+//   local 은 안 지워지므로 30분 'at' 가드가 유일한 방어선(ext 는 session 소멸이 1차 방어였음) → 반드시 유지.
+function pickRestorableView(saved, now) {
+  // iOS 탭: contract/opp/cacv/consumption/downtime/ai360/cases. ext 의 report 는 iOS 에 없어 제외 → cases 보정.
+  const RESTORABLE_TABS = ['cases', 'contract', 'opp', 'cacv', 'consumption', 'ai360', 'downtime'];
+  if (!saved || !saved.crmId || typeof saved.at !== 'number') return null;
+  const age = now - saved.at;
+  if (age < -60 * 1000 || age > 30 * 60 * 1000) return null; // 시계 이상(미래) 또는 30분 초과
+  const tab = RESTORABLE_TABS.includes(saved.tab) ? saved.tab : 'cases';
+  return { crmId: String(saved.crmId), name: saved.name || null, tab };
+}
+function persistLastView() {
+  try {
+    if (_selectedAccount && _selectedAccount.crmId) {
+      browserAPI.storage.local.set({ lastView: {
+        crmId: _selectedAccount.crmId, name: _selectedAccount.name || null,
+        tab: _accountDetailTab, at: Date.now() } }).catch(() => {});
+    } else {
+      browserAPI.storage.local.remove('lastView').catch(() => {});
+    }
+  } catch (_) { /* storage 미지원 환경 — 복원만 생략 */ }
+}
+async function restoreLastView() {
+  // storage 읽는 사이 사용자가 검색/고객사 선택을 시작하면 복원이 그걸 덮어쓰지 않도록 세대 비교.
+  //   iOS 는 _unifiedGen 이 없어 통합검색도 _searchGen 하나를 공유 → _searchGen 만 캡처·비교.
+  const g0 = _searchGen;
+  let saved = null;
+  try { saved = (await browserAPI.storage.local.get('lastView')).lastView; } catch (_) { return; }
+  const v = pickRestorableView(saved, Date.now());
+  if (!v) { if (saved) browserAPI.storage.local.remove('lastView').catch(() => {}); return; }
+  if (_selectedAccount || _searchGen !== g0) return; // 그 사이 사용자 조작 → 덮어쓰지 않음
+  console.log('[CSM] 보던 화면 복원:', v.crmId, v.tab);
+  _lastDetailTab = v.tab;
+  doSearch([v.crmId], v.name || undefined);
+}
+
 function resetDetailContext() {
   _contractAll = _oppAll = _cacvAll = _consumptionAll = _ai360All = null;
   _downtimeAll = null; _downtimeFilter = null;
   _detailInflight.clear();
+  persistLastView(); // 고객사 선택(doSearch)·해제(목록/검색) 모두 여기를 지난다 → 저장/삭제 일원화
 }
 
 function loadDetailTab(tab) {
