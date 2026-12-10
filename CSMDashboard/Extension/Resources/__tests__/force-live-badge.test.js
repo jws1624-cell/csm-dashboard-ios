@@ -20,8 +20,12 @@ const r = sp.match(/function resetDetailContext\(\)\s*\{([\s\S]*?)\n\}/);
 t('resetDetailContext: 다른 고객이면 forceLive 해제', !!r && /_forceLiveCrmId\s*=\s*null/.test(r[1]));
 t('resetDetailContext: 배지 전부 해제', !!r && /clearCacheBadges\(\)/.test(r[1]));
 t('toast 경로 제거', !/showCacheToast/.test(sp));
-t('HIT 시 배지(현재 고객일 때만)', /if\s*\(out\)[^\n]*markTabCached\(section,\s*true\)/.test(sp) && /_selectedAccount[^\n]*crmId\)\s*===\s*String\(crmId\)/.test(sp));
+t('HIT 시 배지(현재 고객일 때만)', /if\s*\(out\)[^\n]*markCachedIfSelected\(section,\s*crmId\)/.test(sp) && /function markCachedIfSelected[\s\S]{0,120}_selectedAccount[^\n]*crmId\)\s*===\s*String\(crmId\)/.test(sp));
 
+// Codex P1: iOS doSearch 는 같은 crmId 면 resetDetailContext 를 건너뜀 → ↻ 가 직접 리셋 후 플래그 설정.
+t('↻: resetDetailContext 후 _forceLiveCrmId 설정(순서)', !!h && /resetDetailContext\(\);\s*_forceLiveCrmId\s*=/.test(h[1]));
+// Codex P2: consumption 단기캐시 HIT 도 배지.
+t('consumption 단기캐시 HIT 시 배지', !!c && /_ONE360_CONS_TTL_MS\)\s*\{[^}]*markCachedIfSelected\('consumption',\s*crmId\)/.test(sp));
 const m = src.match(/function markTabCached\([\s\S]*?\n\}/);
 t('markTabCached 존재', !!m);
 if (m) {

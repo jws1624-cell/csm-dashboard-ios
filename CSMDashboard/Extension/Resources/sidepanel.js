@@ -2522,6 +2522,10 @@ function markTabCached(section, cached) {
   tab.classList.toggle('cached', !!cached);
   tab.title = cached ? `${tab.dataset.baseTitle} (캐시됨)` : tab.dataset.baseTitle;
 }
+// 현재 선택 고객의 응답일 때만 배지(await 중 고객 전환 레이스 방지).
+function markCachedIfSelected(section, crmId) {
+  if (_selectedAccount && String(_selectedAccount.crmId) === String(crmId)) markTabCached(section, true);
+}
 function clearCacheBadges() { for (const s of ['contract', 'opp', 'cacv', 'consumption']) markTabCached(s, false); }
 // ↻ forceLive(ext v1.53.8 이식): ↻ 누른 고객은 relay 캐시·consumption 단기캐시를 건너뛰고 라이브.
 let _forceLiveCrmId = null;
@@ -4074,7 +4078,8 @@ async function init() {
     } else if (_lastTargets && _lastTargets.length) {
       // 케이스 목록 화면 → 현재 고객사 케이스 재조회
       // ↻ = 라이브 강제(단일 고객): ONE360 상세는 relay 캐시를 건너뛴다.
-      if (_lastTargets.length === 1) _forceLiveCrmId = _lastTargets[0].crmId;
+      // 🔧 Codex P1: iOS doSearch 는 같은 crmId 면 resetDetailContext 를 건너뛴다 → 직접 리셋(메모리 데이터·배지 폐기) 후 플래그.
+      if (_lastTargets.length === 1) { resetDetailContext(); _forceLiveCrmId = _lastTargets[0].crmId; }
       doSearch(_lastTargets.map(t => t.crmId), _lastTargets.length === 1 ? _lastTargets[0].name : undefined);
     }
   };
@@ -5516,7 +5521,7 @@ async function one360CacheQuery(crmId, section, opts) {
     });
     // 🚨 toast 귀속은 "이 조회의 crmId"로 고정(await 중 _selectedAccount 가 바뀌어 다른 계정에 잘못
     //   귀속되는 레이스 방지, Codex minor). 배지는 현재 선택 고객과 같을 때만.
-    if (out) { try { if (_selectedAccount && String(_selectedAccount.crmId) === String(crmId)) markTabCached(section, true); } catch (_) {} }  // HIT → 탭 ⚡ 배지(현재 고객만)
+    if (out) { try { markCachedIfSelected(section, crmId); } catch (_) {} }  // HIT → 탭 ⚡ 배지(현재 고객만)
     else if (authFail) { try { toastIfCacheAuthFail(); } catch (_) {} } // 인증실패로 캐시 못 씀 → ⚠️ (probe 점검)
     return out;
   } catch (_) {
@@ -5534,7 +5539,7 @@ async function one360ConsumptionCacheGet(crmId) {
   if (_fl(crmId)) { _one360ConsCache.delete(String(crmId)); return null; } // ↻ forceLive
   const key = String(crmId);
   const hit = _one360ConsCache.get(key);
-  if (hit && (Date.now() - hit.at) < _ONE360_CONS_TTL_MS) return hit.adapted;
+  if (hit && (Date.now() - hit.at) < _ONE360_CONS_TTL_MS) { try { markCachedIfSelected('consumption', crmId); } catch (_) {} return hit.adapted; } // Codex P2: 단기캐시 HIT 도 배지
   const inflight = _one360ConsPending.get(key);
   if (inflight) return inflight;
   const RT = window.One360CacheReadThrough;
