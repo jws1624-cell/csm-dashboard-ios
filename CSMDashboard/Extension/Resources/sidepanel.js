@@ -2513,24 +2513,19 @@ function showToast(msg, kind, durationMs) {
   }, durationMs || 2500);
 }
 
-// 캐시 HIT 안내 toast — 🔧 2026-12-07: 전역 1.5초 쿨다운 → 고객사(crmId)별 1회(ext 동형).
-//   한 고객사 보는 동안 '캐시된 데이터' toast 는 어느 탭이든 첫 HIT 때 딱 1번. 다른 탭 재조회엔 안 뜸.
-//   고객사 바뀌면 새 고객사에서 다시 1번.
-const _cacheToastShown = new Set(); // toast 를 띄운 crmId 집합
-// 순수 판정: crmId 첫 등장이면 true + 기록. 같은 crmId 재호출(어느 섹션이든) false. crmId 없으면 false.
-function shouldShowCacheToast(crmId, section, state) {
-  if (!crmId) return false;
-  const key = String(crmId);
-  if (state.shown.has(key)) return false;
-  state.shown.add(key);
-  return true;
+// 캐시 배지(ext v1.53.9 이식, 2026-12-10) — 캐시 HIT toast 대신 탭 라벨 ⚡ 배지 + "(캐시됨)" 툴팁.
+//   고객 전환/↻ 는 resetDetailContext → clearCacheBadges 로 전부 해제 → ↻ 후 배지 없음 = 라이브 확인.
+function markTabCached(section, cached) {
+  const tab = document.querySelector(`.account-detail-tab[data-tab="${section}"]`);
+  if (!tab) return;
+  if (tab.dataset.baseTitle == null) tab.dataset.baseTitle = tab.title || '';
+  tab.classList.toggle('cached', !!cached);
+  tab.title = cached ? `${tab.dataset.baseTitle} (캐시됨)` : tab.dataset.baseTitle;
 }
-function showCacheToast(section, crmId) {
-  // crmId 명시 전달 시 그 값으로 dedup(레이스 방지). 없으면 현재 선택 계정으로 폴백(기존 호출 호환).
-  const cid = crmId != null ? crmId : (_selectedAccount && _selectedAccount.crmId);
-  if (!shouldShowCacheToast(cid, section, { shown: _cacheToastShown })) return;
-  showToast('⚡ 캐시된 데이터', 'info', 1000);
-}
+function clearCacheBadges() { for (const s of ['contract', 'opp', 'cacv', 'consumption']) markTabCached(s, false); }
+// ↻ forceLive(ext v1.53.8 이식): ↻ 누른 고객은 relay 캐시·consumption 단기캐시를 건너뛰고 라이브.
+let _forceLiveCrmId = null;
+const _fl = (crmId) => _forceLiveCrmId != null && String(crmId) === String(_forceLiveCrmId);
 // ⚠️ 캐시 인증 실패 안내(Fix4) — relay 관문이 세션/토큰 인증을 거부(proxy_error)해 캐시를 못 쓰고
 //   라이브로 조회 중임을 명시. 이게 뜨는데 데이터는 나오면 = relay probe 엔드포인트 점검 신호.
 //   정상 MISS(캐시에 데이터 없음)에는 안 뜸 — 오직 인증 실패일 때만. 쿨다운 2초.
@@ -4078,6 +4073,8 @@ async function init() {
       }
     } else if (_lastTargets && _lastTargets.length) {
       // 케이스 목록 화면 → 현재 고객사 케이스 재조회
+      // ↻ = 라이브 강제(단일 고객): ONE360 상세는 relay 캐시를 건너뛴다.
+      if (_lastTargets.length === 1) _forceLiveCrmId = _lastTargets[0].crmId;
       doSearch(_lastTargets.map(t => t.crmId), _lastTargets.length === 1 ? _lastTargets[0].name : undefined);
     }
   };
@@ -5505,6 +5502,7 @@ function normalizeSaIdForCache(saRaw, year) {
 //   🚨 getOne360CookieHeader()(쿠키만)만 쓰고 ensureSession/invalidate 는 절대 호출 안 함.
 //   토큰(_one360CacheToken)이 있으면 cacheToken 으로 넘겨 x-cache-token 인증(iOS). 없으면 쿠키만.
 async function one360CacheQuery(crmId, section, opts) {
+  if (_fl(crmId)) return null;                     // ↻ forceLive → MISS 취급(라이브)
   try {
     const RT = window.One360CacheReadThrough;
     if (!RT) return null;
@@ -5517,8 +5515,8 @@ async function one360CacheQuery(crmId, section, opts) {
       onAuthFail: () => { authFail = true; }, // relay 관문 인증 거부(proxy_error) → ⚠️ toast 신호(Fix4)
     });
     // 🚨 toast 귀속은 "이 조회의 crmId"로 고정(await 중 _selectedAccount 가 바뀌어 다른 계정에 잘못
-    //   귀속되는 레이스 방지, Codex minor). showCacheToast 는 넘겨준 crmId 로만 dedup 판정.
-    if (out) { try { showCacheToast(section, crmId); } catch (_) {} }  // HIT → 고객사별 1회 "⚡ 캐시된 데이터"
+    //   귀속되는 레이스 방지, Codex minor). 배지는 현재 선택 고객과 같을 때만.
+    if (out) { try { if (_selectedAccount && String(_selectedAccount.crmId) === String(crmId)) markTabCached(section, true); } catch (_) {} }  // HIT → 탭 ⚡ 배지(현재 고객만)
     else if (authFail) { try { toastIfCacheAuthFail(); } catch (_) {} } // 인증실패로 캐시 못 씀 → ⚠️ (probe 점검)
     return out;
   } catch (_) {
@@ -5533,6 +5531,7 @@ const _one360ConsCache = new Map();   // crmId → { adapted, at }
 const _one360ConsPending = new Map(); // crmId → Promise (in-flight 공유: 동시 호출 중복 프록시 방지)
 const _ONE360_CONS_TTL_MS = 60 * 1000; // 1분(한 로드 세션 동안만 유효)
 async function one360ConsumptionCacheGet(crmId) {
+  if (_fl(crmId)) { _one360ConsCache.delete(String(crmId)); return null; } // ↻ forceLive
   const key = String(crmId);
   const hit = _one360ConsCache.get(key);
   if (hit && (Date.now() - hit.at) < _ONE360_CONS_TTL_MS) return hit.adapted;
@@ -6881,6 +6880,8 @@ async function restoreLastView() {
 }
 
 function resetDetailContext() {
+  if (!_selectedAccount || String(_selectedAccount.crmId) !== String(_forceLiveCrmId)) _forceLiveCrmId = null;
+  clearCacheBadges();
   _contractAll = _oppAll = _cacvAll = _consumptionAll = _ai360All = null;
   _downtimeAll = null; _downtimeFilter = null;
   _detailInflight.clear();

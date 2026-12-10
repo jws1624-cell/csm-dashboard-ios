@@ -1088,6 +1088,10 @@ select {
 .account-detail-tab.active svg {
   opacity: 1;
 }
+/* 캐시 배지(ext v1.53.9 이식): relay 캐시에서 받은 탭. ↻ 후 사라지면 라이브. */
+.account-detail-tab.cached span::after {
+  content: '⚡'; font-size: 10px; margin-left: 3px; opacity: 0.8;
+}
 .account-detail-panel {
   animation: fadeIn 0.2s ease;
 }
