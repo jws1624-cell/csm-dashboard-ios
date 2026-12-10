@@ -2524,7 +2524,8 @@ function markTabCached(section, cached) {
 }
 // 현재 선택 고객의 응답일 때만 배지(await 중 고객 전환 레이스 방지).
 function markCachedIfSelected(section, crmId) {
-  if (_selectedAccount && String(_selectedAccount.crmId) === String(crmId)) markTabCached(section, true);
+  // Codex P2: ↻(forceLive) 중 늦게 도착한 HIT 는 배지를 켜지 않는다.
+  if (!_fl(crmId) && _selectedAccount && String(_selectedAccount.crmId) === String(crmId)) markTabCached(section, true);
 }
 // 고객 오픈 시 4섹션 캐시 일괄 프리페치(ext v1.53.11 이식) — 캐시전용(MISS 면 아무것도 안 함, 라이브 없음).
 //   HIT 섹션은 one360CacheQuery 가 ⚡ 배지 + 메모 → 탭 클릭 즉답. ↻(forceLive) 고객은 건너뜀.
@@ -5521,8 +5522,12 @@ function normalizeSaIdForCache(saRaw, year) {
 // 캐시 HIT 메모(ext v1.53.11 이식): 프리페치가 받아둔 4섹션을 탭 클릭 때 relay 재질의 없이 즉답. HIT 만, 5분.
 const _one360CacheMemo = new Map(); // key → { out, at }
 const _ONE360_CACHE_MEMO_TTL_MS = 5 * 60 * 1000;
+function _evictOne360Memo(crmId) {
+  const pre = String(crmId).replace(/^0+/, '') + '::';
+  for (const k of [..._one360CacheMemo.keys()]) if (k.startsWith(pre)) _one360CacheMemo.delete(k);
+}
 async function one360CacheQuery(crmId, section, opts) {
-  if (_fl(crmId)) return null;                     // ↻ forceLive → MISS 취급(라이브)
+  if (_fl(crmId)) { _evictOne360Memo(crmId); return null; } // ↻ forceLive → MISS 취급(라이브) + 그 고객 메모 폐기(Codex P2)
   try {
     const RT = window.One360CacheReadThrough;
     if (!RT) return null;

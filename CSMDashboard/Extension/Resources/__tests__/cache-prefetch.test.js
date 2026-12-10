@@ -22,5 +22,9 @@ for (const s of ['contract', 'opp', 'cacv']) t(`${s} 캐시전용 질의`, new R
 t('consumption 캐시 질의', /one360ConsumptionCacheGet\(crmId\)/.test(fb));
 t('라이브 조회 없음', !/one360ProfileRows|one360Fetch\(/.test(fb));
 t('새 고객 오픈 시 프리페치', /if\s*\(_prevCrmAtStart !== crmIds\[0\]\)\s*\{\s*resetDetailContext\(\);\s*prefetchOne360Cache\(crmIds\[0\]\);/.test(sp));
+// Codex P2: ↻ 고객 메모 제거 + ↻ 중 늦은 HIT 가 배지 켜지 않음.
+t('↻ 시 그 고객 메모 제거', /if\s*\(_fl\(crmId\)\)\s*\{[^}]*_evictOne360Memo\(crmId\)[^}]*return null/.test(b));
+const mk = sp.match(/function markCachedIfSelected\([\s\S]*?\n\}/);
+t('배지는 ↻ 고객 제외', !!mk && /!_fl\(crmId\)/.test(mk[0]));
 console.log(`\ncache-prefetch: ${pass} pass, ${fail} fail`);
 process.exit(fail ? 1 : 0);
