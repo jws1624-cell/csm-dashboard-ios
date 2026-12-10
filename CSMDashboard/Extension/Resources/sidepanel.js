@@ -2255,7 +2255,7 @@ async function doSearch(crmIds, overrideAccountName) {
   const _prevCrmAtStart = _selectedAccount && _selectedAccount.crmId;
   if (crmIds.length === 1) {
     _selectedAccount = { crmId: crmIds[0], name: overrideAccountName || null };
-    if (_prevCrmAtStart !== crmIds[0]) resetDetailContext();
+    if (_prevCrmAtStart !== crmIds[0]) { resetDetailContext(); prefetchOne360Cache(crmIds[0]); } // 새 고객 → 4섹션 캐시 프리페치
   } else {
     _selectedAccount = null;
     resetDetailContext();
@@ -2525,6 +2525,18 @@ function markTabCached(section, cached) {
 // 현재 선택 고객의 응답일 때만 배지(await 중 고객 전환 레이스 방지).
 function markCachedIfSelected(section, crmId) {
   if (_selectedAccount && String(_selectedAccount.crmId) === String(crmId)) markTabCached(section, true);
+}
+// 고객 오픈 시 4섹션 캐시 일괄 프리페치(ext v1.53.11 이식) — 캐시전용(MISS 면 아무것도 안 함, 라이브 없음).
+//   HIT 섹션은 one360CacheQuery 가 ⚡ 배지 + 메모 → 탭 클릭 즉답. ↻(forceLive) 고객은 건너뜀.
+function prefetchOne360Cache(crmId) {
+  if (!crmId) return;
+  if (_fl(crmId)) return;
+  Promise.all([
+    one360CacheQuery(crmId, 'contract', {}),
+    one360CacheQuery(crmId, 'opp', {}),
+    one360CacheQuery(crmId, 'cacv', {}),
+    one360ConsumptionCacheGet(crmId),
+  ]).catch(() => {});
 }
 function clearCacheBadges() { for (const s of ['contract', 'opp', 'cacv', 'consumption']) markTabCached(s, false); }
 // ↻ forceLive(ext v1.53.8 이식): ↻ 누른 고객은 relay 캐시·consumption 단기캐시를 건너뛰고 라이브.
@@ -5506,6 +5518,9 @@ function normalizeSaIdForCache(saRaw, year) {
 // relay 캐시 질의. 섹션 flag 로 질의 → HIT이면 parse된 summary output, 아니면 null(throw 안 함).
 //   🚨 getOne360CookieHeader()(쿠키만)만 쓰고 ensureSession/invalidate 는 절대 호출 안 함.
 //   토큰(_one360CacheToken)이 있으면 cacheToken 으로 넘겨 x-cache-token 인증(iOS). 없으면 쿠키만.
+// 캐시 HIT 메모(ext v1.53.11 이식): 프리페치가 받아둔 4섹션을 탭 클릭 때 relay 재질의 없이 즉답. HIT 만, 5분.
+const _one360CacheMemo = new Map(); // key → { out, at }
+const _ONE360_CACHE_MEMO_TTL_MS = 5 * 60 * 1000;
 async function one360CacheQuery(crmId, section, opts) {
   if (_fl(crmId)) return null;                     // ↻ forceLive → MISS 취급(라이브)
   try {
@@ -5513,6 +5528,9 @@ async function one360CacheQuery(crmId, section, opts) {
     if (!RT) return null;
     const flags = RT.flagsForProfile(section, opts || {});
     if (!flags) return null;                       // 비적격 섹션 → 캐시 skip
+    const memoKey = String(crmId).replace(/^0+/, '') + '::' + section + '::' + JSON.stringify(flags);
+    const memo = _one360CacheMemo.get(memoKey);
+    if (memo && (Date.now() - memo.at) < _ONE360_CACHE_MEMO_TTL_MS) { try { markCachedIfSelected(section, crmId); } catch (_) {} return memo.out; }
     const cookieHeader = await getOne360CookieHeader(); // 쿠키 없으면 null → 토큰으로 인증 시도
     let authFail = false;
     const out = await RT.queryCache(crmId, flags, cookieHeader, {
@@ -5521,7 +5539,7 @@ async function one360CacheQuery(crmId, section, opts) {
     });
     // 🚨 toast 귀속은 "이 조회의 crmId"로 고정(await 중 _selectedAccount 가 바뀌어 다른 계정에 잘못
     //   귀속되는 레이스 방지, Codex minor). 배지는 현재 선택 고객과 같을 때만.
-    if (out) { try { markCachedIfSelected(section, crmId); } catch (_) {} }  // HIT → 탭 ⚡ 배지(현재 고객만)
+    if (out) { _one360CacheMemo.set(memoKey, { out, at: Date.now() }); try { markCachedIfSelected(section, crmId); } catch (_) {} }  // HIT → 탭 ⚡ 배지(현재 고객만)
     else if (authFail) { try { toastIfCacheAuthFail(); } catch (_) {} } // 인증실패로 캐시 못 씀 → ⚠️ (probe 점검)
     return out;
   } catch (_) {
