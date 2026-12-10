@@ -94,10 +94,10 @@ assert('탭 클릭: downtime → loadDetailTab', /loadDetailTab\('downtime'\)/.t
 assert('Event URL(SPC 링크) 참조', /notif\.spc\.ondemand\.com/.test(sp));
 assert('_downtimeFilter 상태', /_downtimeFilter/.test(sp));
 assert('DOWNTIME_FILTERS 정의(요약 클릭 필터)', /DOWNTIME_FILTERS/.test(sp));
-assert('downtimeTsv 복사(TSV) 함수', /function downtimeTsv/.test(sp));
+assert('downtimeCopyHtml 복사(HTML 표) 함수 — TSV 대체', /function downtimeCopyHtml/.test(sp) && !/function downtimeTsv/.test(sp));
 assert('Cancelled 제외 필터 존재(EVENT_STATUS 참조)', /EVENT_STATUS/.test(sp) && /cancelled/i.test(sp));
 assert('Disruption 집계', /disruption/.test(sp));
-assert('복사 버튼 attachCopy 연결', /attachCopy\(copyBtn/.test(sp));
+assert('복사 버튼 makeCopyButton(HTML) 연결 — attachCopy TSV 제거', /makeCopyButton\(\(\) => downtimeCopyHtml/.test(sp));
 assert('Sub-Solution Area 컬럼 표시', /'Sub-Solution Area'/.test(sp) && /SUB_SOLUTION_AREA/.test(sp));
 assert('테넌트 드릴다운 제거(toggleDowntimeTenants 없음)', !/function toggleDowntimeTenants/.test(sp));
 assert('one360-table.downtime-table 렌더', /one360-table downtime-table/.test(sp));

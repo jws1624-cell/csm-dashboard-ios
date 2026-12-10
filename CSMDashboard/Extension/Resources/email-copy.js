@@ -34,9 +34,16 @@
       return `<tr><td style="${S.kvTd}">${esc(r.label)}</td><td style="${S.kvVal}${color}">${esc(r.value)}</td></tr>`;
     }).join('') + '</table>';
   }
+  // 셀은 문자열, 또는 { text, url } (url 있으면 메일에서도 클릭 가능한 링크 — 텍스트·href 모두 esc).
+  function cellHtml(c) {
+    if (c && typeof c === 'object' && c.url) {
+      return `<td style="${S.td}"><a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.text)}</a></td>`;
+    }
+    return `<td style="${S.td}">${esc(c && typeof c === 'object' ? c.text : c)}</td>`;
+  }
   function tableHtml(b) {
     const head = (b.columns || []).map(c => `<th style="${S.th}">${esc(c)}</th>`).join('');
-    const body = (b.rows || []).map(r => `<tr>${r.map(c => `<td style="${S.td}">${esc(c)}</td>`).join('')}</tr>`).join('');
+    const body = (b.rows || []).map(r => `<tr>${r.map(cellHtml).join('')}</tr>`).join('');
     return `<table style="${S.table}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
   }
   // section = {title, subtitle, blocks:[kv|text|table|chart]}; imgOf(block) → data URI 또는 null

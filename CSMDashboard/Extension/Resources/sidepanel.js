@@ -6522,16 +6522,20 @@ const DOWNTIME_FILTERS = {
 };
 
 // 현재 표시된 테이블을 TSV로 (복사 버튼용).
-function downtimeTsv(rows) {
+// Downtime 복사 = 다른 탭과 동일하게 HTML 표(서식 포함). copyRichToClipboard 가 text/html + text/plain 둘 다
+//   클립보드에 넣어 메일/노트엔 진짜 표로, 순수텍스트 앱엔 htmlToPlain 정렬 텍스트로. 과거 TSV(탭구분 순수
+//   텍스트)는 메일에 붙이면 탭 정렬이 깨져 "플랫 문자열"로 보였다(사용자 지적). 이벤트 히스토리 표 특성에 맞춤.
+function downtimeCopyHtml(rows) {
+  const label = (_selectedAccount && (_selectedAccount.name || _selectedAccount.crmId)) || '';
   const DowntimeP = (typeof self !== 'undefined' && self.DowntimePayload) || null;
   const spc = (DowntimeP && DowntimeP.spcUrl) ? DowntimeP.spcUrl
     : (eid) => eid ? `https://notif.spc.ondemand.com/open?evt=${encodeURIComponent(eid)}` : '';
-  const header = ['Event ID', 'Type', 'Downtime Type', 'Sub-Solution Area', 'Start (GMT)', 'End (GMT)', 'Duration', 'SLA', 'Data Center', 'SPC URL'];
-  const lines = [header.join('\t')];
-  rows.forEach(r => {
-    const eid = _dtVal(r, 'EVENT_ID') || '';
-    lines.push([
-      eid,
+  const columns = ['Event ID', 'Type', 'Downtime Type', 'Sub-Solution Area', 'Start (GMT)', 'End (GMT)', 'Duration', 'SLA', 'Data Center'];
+  const tableRows = (rows || []).map(r => {
+    const eid = String(_dtVal(r, 'EVENT_ID') || '');
+    const url = spc(eid);
+    return [
+      url ? { text: eid, url } : eid, // Event ID = SPC 딥링크(화면과 동일, 복사에도 보존)
       _dtVal(r, 'EVENT_TYPE_CONS') || '',
       _dtVal(r, 'DOWNTIME_TYPE_CODE') || '',
       _dtVal(r, 'SUB_SOLUTION_AREA') || '',
@@ -6540,10 +6544,11 @@ function downtimeTsv(rows) {
       _dtDur(_dtVal(r, 'FORMATTED_EVENT_DURATION')),
       _dtVal(r, 'SLA_RELEVANT') || '',
       _dtVal(r, 'DATA_CENTER') || '',
-      spc(eid),
-    ].map(c => String(c == null ? '' : c).replace(/\t/g, ' ').replace(/\r?\n/g, ' ')).join('\t'));
+      // 링크 셀(객체)은 보존, 나머지는 문자열 정규화.
+    ].map(c => (c && typeof c === 'object') ? c : String(c == null ? '' : c));
   });
-  return lines.join('\n');
+  const section = { title: `${label} — Downtime`, blocks: [{ kind: 'table', columns, rows: tableRows }] };
+  return EmailCopy.wrapEmail(EmailCopy.sectionToEmailHtml(section, null), `${label} — Downtime`);
 }
 
 // ── AI360 탭 ──────────────────────────────────────────────────────────
@@ -6767,12 +6772,8 @@ function renderDowntime() {
   }
   if (_downtimeAll.truncated) info.insertAdjacentHTML('beforeend', ` <span class="dt-count" style="color:#c26b00">${escHtml(tf('dtTruncated', { r: cachedRows.length }))}</span>`); // 🔧 Codex LOW: innerHTML+= 는 배지 리스너 파괴
   toolbar.appendChild(info);
-  const copyBtn = document.createElement('button');
-  copyBtn.className = 'downtime-copy';
-  copyBtn.type = 'button';
-  copyBtn.title = t('dtCopyTitle');
-  copyBtn.textContent = '📋';
-  attachCopy(copyBtn, () => downtimeTsv(rows));
+  // 복사: 다른 탭과 동일한 makeCopyButton(HTML 표). 과거 📋 attachCopy(TSV 평문)는 메일에서 표가 깨졌다.
+  const copyBtn = makeCopyButton(() => downtimeCopyHtml(rows));
   toolbar.appendChild(copyBtn);
   wrap.appendChild(toolbar);
 
