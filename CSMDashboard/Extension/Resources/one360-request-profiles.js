@@ -238,7 +238,7 @@
             "SUB_SOLUTION_AREA",
             "GLOBAL_ULTIMATE_ID"
           ],
-          "limit": 25
+          "limit": 500
         },
         "provenance": {
           "harFile": "/Users/woosuk/Downloads/btp2.har",
@@ -300,7 +300,7 @@
       "allowAllSa": true,
       "allowAllMetrics": false,
       "paginate": true,
-      "pageSize": 25,
+      "pageSize": 500,
       "paginationVerified": true,
       "pagingProtocolEvidence": "Shared Nucleus offset/limit DTO verified by distinct contract pages25 and financial pages500+5; captured per-profile page size retained and repeated-page guard required",
       "dataVerified": true,
@@ -1428,7 +1428,7 @@
               "nucleusParameterId": "nucleus_id_42"
             }
           ],
-          "limit": 20,
+          "limit": 500,
           "columns": [
             "OPPORTUNITY_ID",
             "OPPORTUNITY",
@@ -1515,7 +1515,7 @@
       "allowAllSa": true,
       "allowAllMetrics": false,
       "paginate": true,
-      "pageSize": 20,
+      "pageSize": 500,
       "paginationVerified": true,
       "pagingProtocolEvidence": "Shared Nucleus offset/limit DTO verified by distinct contract pages25 and financial pages500+5; captured per-profile page size retained and repeated-page guard required",
       "dataVerified": true,
@@ -1664,7 +1664,7 @@
               "nucleusParameterId": "nucleus_id_42"
             }
           ],
-          "limit": 20,
+          "limit": 500,
           "columns": [
             "OPPORTUNITY_ID",
             "OPPORTUNITY",
@@ -1741,7 +1741,7 @@
       "allowAllSa": true,
       "allowAllMetrics": false,
       "paginate": true,
-      "pageSize": 20,
+      "pageSize": 500,
       "paginationVerified": true,
       "pagingProtocolEvidence": "Shared Nucleus offset/limit DTO verified by distinct contract pages25 and financial pages500+5; captured per-profile page size retained and repeated-page guard required",
       "dataVerified": true,
@@ -1861,7 +1861,7 @@
               "nucleusParameterId": "nucleus_id_1"
             }
           ],
-          "limit": 20,
+          "limit": 500,
           "columns": [
             "OPPORTUNITY_ID",
             "OPPORTUNITY",
@@ -1936,7 +1936,7 @@
       "allowAllSa": true,
       "allowAllMetrics": false,
       "paginate": true,
-      "pageSize": 20,
+      "pageSize": 500,
       "paginationVerified": true,
       "pagingProtocolEvidence": "Shared Nucleus offset/limit DTO verified by distinct contract pages25 and financial pages500+5; captured per-profile page size retained and repeated-page guard required",
       "dataVerified": true,
