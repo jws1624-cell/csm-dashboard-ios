@@ -54,7 +54,7 @@ t('모르는 문구는 원문 유지', en.localizeError('ONE360 HTTP 500: x') ==
 
 console.log('[4] 배선');
 t('AI Insight 요청에 현재 언어 전달', /language: lang/.test(body('requestUsageInsight')));
-t('loader 오류 표시가 localizeError 경유', (sp.match(/escHtml\(localizeError\(err\.message\)\)/g) || []).length >= 3);
+t('loader 오류 표시가 localizeError 경유(renderSectionError)', /function renderSectionError\([\s\S]{0,500}localizeError\(/.test(sp) && (sp.match(/renderSectionError\(\w+, '/g) || []).length >= 5);
 t('새 문구 하드코딩 잔재 없음(예측(선형)/계약 100%/생성 중…)', !/label: '예측\(선형\)'|label: '계약 100%'|>생성 중…</.test(sp));
 
 console.log(`\n결과: ${pass} pass, ${fail} fail`);

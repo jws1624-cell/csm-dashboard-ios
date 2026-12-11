@@ -564,7 +564,7 @@ const STRINGS_X = {
     downtimeFailed: 'Downtime 조회 실패', retryTabHint: '탭을 다시 누르면 재조회합니다.',
     errOne360Timeout: 'ONE360 응답 없음({s}초) — 서버 지연. 잠시 후 다시 시도하세요.', errItsmTimeout: 'ITSM 응답 없음({s}초)',
     errItsmAuth: 'ITSM 인증 실패', errNet: '{sys} 네트워크 오류', errUpload: '업로드 실패({s})', errItsmSession: 'ITSM 세션 확보 실패 — Safari 에서 SAP SSO 로그인 상태를 확인하세요.', errItsm403: 'ITSM 403 — 권한 없음(ACL 확인 필요).', errItsmExpired: 'ITSM 세션 만료', errOne360Session: 'ONE360 세션 없음 — Safari 에서 one360.for.sap 에 SSO 로그인 후 다시 시도하세요.', errOne360Sso: 'ONE360 SSO 실패', errOne360SsoTimeout: 'ONE360 SSO 타임아웃(30초)', errOne360SsoClosed: 'ONE360 SSO 탭이 닫혔습니다', errOne360Cooldown: 'ONE360 SSO 재시도 대기({s}초) — 잠시 후 다시 시도하세요.', errOne360Net: 'ONE360 네트워크 오류', errOne360Parse: 'ONE360 응답 해석 실패',
-    errOne360Login: 'ONE360 로그인 필요 — one360.for.sap 에 SSO 로그인 후 다시 시도하세요.', errorPrefix: '오류',
+    errOne360Login: 'ONE360 로그인 필요 — one360.for.sap 에 SSO 로그인 후 다시 시도하세요.', errorPrefix: '오류', sectionLoadFailed: '{s} 조회 실패',
   },
   en: {
     countN: '{n}', filterLabel: 'Filter', filterClear: 'Clear filter',
@@ -590,7 +590,7 @@ const STRINGS_X = {
     downtimeFailed: 'Downtime query failed', retryTabHint: 'Click the tab again to retry.',
     errOne360Timeout: 'ONE360 no response ({s}s) — server delay. Please retry shortly.', errItsmTimeout: 'ITSM no response ({s}s)',
     errItsmAuth: 'ITSM authentication failed', errNet: '{sys} network error', errUpload: 'Upload failed ({s})', errItsmSession: 'Could not establish an ITSM session — check your SAP SSO login in Safari.', errItsm403: 'ITSM 403 — no permission (check ACL).', errItsmExpired: 'ITSM session expired', errOne360Session: 'No ONE360 session — sign in to one360.for.sap via SSO in Safari and retry.', errOne360Sso: 'ONE360 SSO failed', errOne360SsoTimeout: 'ONE360 SSO timed out (30s)', errOne360SsoClosed: 'The ONE360 SSO tab was closed', errOne360Cooldown: 'ONE360 SSO retry cooldown ({s}s) — please try again shortly.', errOne360Net: 'ONE360 network error', errOne360Parse: 'Could not parse the ONE360 response',
-    errOne360Login: 'ONE360 login required — sign in to one360.for.sap via SSO and retry.', errorPrefix: 'Error',
+    errOne360Login: 'ONE360 login required — sign in to one360.for.sap via SSO and retry.', errorPrefix: 'Error', sectionLoadFailed: '{s} failed to load',
   },
   ja: {
     countN: '{n}件', filterLabel: 'フィルター', filterClear: 'フィルター解除',
@@ -616,7 +616,7 @@ const STRINGS_X = {
     downtimeFailed: 'Downtimeの取得に失敗', retryTabHint: 'タブを再度押すと再取得します。',
     errOne360Timeout: 'ONE360 応答なし({s}秒) — サーバー遅延。しばらくして再試行してください。', errItsmTimeout: 'ITSM 応答なし({s}秒)',
     errItsmAuth: 'ITSM 認証に失敗', errNet: '{sys} ネットワークエラー', errUpload: 'アップロード失敗（{s}）', errItsmSession: 'ITSM セッションを確保できません — Safari で SAP SSO のログイン状態を確認してください。', errItsm403: 'ITSM 403 — 権限がありません（ACL を確認してください）。', errItsmExpired: 'ITSM セッションの有効期限切れ', errOne360Session: 'ONE360 セッションなし — Safari で one360.for.sap に SSO ログイン後に再試行してください。', errOne360Sso: 'ONE360 SSO に失敗', errOne360SsoTimeout: 'ONE360 SSO タイムアウト（30秒）', errOne360SsoClosed: 'ONE360 SSO タブが閉じられました', errOne360Cooldown: 'ONE360 SSO 再試行待ち（{s}秒）— しばらくしてから再試行してください。', errOne360Net: 'ONE360 ネットワークエラー', errOne360Parse: 'ONE360 応答の解析に失敗',
-    errOne360Login: 'ONE360 ログインが必要 — one360.for.sap に SSO ログイン後に再試行してください。', errorPrefix: 'エラー',
+    errOne360Login: 'ONE360 ログインが必要 — one360.for.sap に SSO ログイン後に再試行してください。', errorPrefix: 'エラー', sectionLoadFailed: '{s} の読み込みに失敗',
   },
   zh: {
     countN: '{n}条', filterLabel: '筛选', filterClear: '清除筛选',
@@ -642,7 +642,7 @@ const STRINGS_X = {
     downtimeFailed: 'Downtime 查询失败', retryTabHint: '再次点击标签重新查询。',
     errOne360Timeout: 'ONE360 无响应({s}秒) — 服务器延迟，请稍后重试。', errItsmTimeout: 'ITSM 无响应({s}秒)',
     errItsmAuth: 'ITSM 认证失败', errNet: '{sys} 网络错误', errUpload: '上传失败（{s}）', errItsmSession: '无法建立 ITSM 会话 — 请在 Safari 中确认 SAP SSO 登录状态。', errItsm403: 'ITSM 403 — 无权限（请检查 ACL）。', errItsmExpired: 'ITSM 会话已过期', errOne360Session: '无 ONE360 会话 — 请在 Safari 中通过 SSO 登录 one360.for.sap 后重试。', errOne360Sso: 'ONE360 SSO 失败', errOne360SsoTimeout: 'ONE360 SSO 超时（30秒）', errOne360SsoClosed: 'ONE360 SSO 标签页已关闭', errOne360Cooldown: 'ONE360 SSO 重试冷却（{s}秒）— 请稍后重试。', errOne360Net: 'ONE360 网络错误', errOne360Parse: '无法解析 ONE360 响应',
-    errOne360Login: '需要登录 ONE360 — 请通过 SSO 登录 one360.for.sap 后重试。', errorPrefix: '错误',
+    errOne360Login: '需要登录 ONE360 — 请通过 SSO 登录 one360.for.sap 后重试。', errorPrefix: '错误', sectionLoadFailed: '{s} 加载失败',
   },
 };
 Object.keys(STRINGS_X).forEach(l => { STRINGS[l] = Object.assign(STRINGS[l] || {}, STRINGS_X[l]); });
@@ -651,6 +651,16 @@ function t(key) {
 }
 function tf(key, vars) { return t(key).replace(/\{(\w+)\}/g, (_, k) => (vars && vars[k] != null ? String(vars[k]) : '')); }
 // background(언어 무관 한국어) 오류 문구 → 현재 언어. 알려진 패턴만 변환, 나머지는 원문.
+// 섹션 오류 표시 통일(ext v1.53.15 이식, 2026-12-11): ONE360 섹션 6곳 공통 — 하단 오류(showError)와 같은 형식
+//   ⚠️ 제목 + 번역된 원인 박스 + [재시도](그 섹션 로더 재실행). 예전엔 섹션마다 접두어·번역·버튼이 달랐다.
+function renderSectionError(el, label, err, retryFn) {
+  if (!el) return;
+  el.innerHTML = `<div class="error-state section-error"><div class="error-title">⚠️ ${escHtml(tf('sectionLoadFailed', { s: label }))}</div>`
+    + `<pre class="error-detail">${escHtml(localizeError(err && err.message))}</pre>`
+    + `<button type="button" class="btn-ghost btn-sm section-retry-btn" style="margin-top:8px">${escHtml(t('retry'))}</button></div>`;
+  const b = el.querySelector('.section-retry-btn');
+  if (b && typeof retryFn === 'function') b.addEventListener('click', () => { b.disabled = true; retryFn(); });
+}
 function localizeError(msg) {
   const m = String(msg || '');
   let r;
@@ -6488,7 +6498,7 @@ async function loadOpp() {
     renderOpp(rows);
   } catch (e) {
     if (isStale()) return; // P2-3: catch 도 가드 — 떠난 탭/고객에 오류 메시지 안 그림
-    if (panel) panel.innerHTML = `<div class="overview-section"><div class="overview-section-body">Opp 로드 실패: ${e.message}</div></div>`;
+    renderSectionError(panel, 'Opp', e, loadOpp);
   }
 }
 
@@ -6627,6 +6637,8 @@ async function loadAI360() {
         const s = settled[i];
         data[which] = s.status === 'fulfilled' ? s.value : null; // null = 조회 실패
       });
+      // 6섹션 전부 실패 → 원인 보관 → renderAI360 이 공통 오류 UI([재시도]). 언어 변경 재렌더에도 유지.
+      if (settled.every(x => x.status === 'rejected')) data.err = settled[0].reason || new Error('no response');
       _ai360All = data;
     }
     if (isStale()) return;
@@ -6634,7 +6646,7 @@ async function loadAI360() {
   } catch (err) {
     if (isStale()) return;
     console.error('[CSM] AI360 로드 실패:', err);
-    body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">${escHtml(t('errorPrefix'))}: ${escHtml(localizeError(err.message))}</div>`;
+    renderSectionError(body, 'AI360', err, loadAI360);
   }
 }
 
@@ -6644,6 +6656,7 @@ function renderAI360() {
   const ai360Tab = document.getElementById('ai360Tab');
   if (!ai360Tab || !_ai360All) return;
   setProgress(''); // 조회 완료 렌더(데이터 0건 포함) → SSO 진행 메시지 제거
+  if (_ai360All.err) { renderSectionError(ai360Tab.querySelector('.overview-section-body'), 'AI360', _ai360All.err, loadAI360); return; }
   // 🔧 2026-12-09: cACV/Consumption 과 같은 맥락으로 재구성(공유 모듈 ai360-sections.js, ext·iOS 동일 코드).
   //   ① AI 기능을 어디에 얼마나(유형별 누적·기능별 순위·신규/급증/급감/중단) ② AI Units 소진 추이(계약 대비·예측)
   //   ③ 계약 ④ Adoption. 개별 섹션 조회 실패(예: 서버 뷰 미구체화 400)는 그 섹션만 "조회 실패 — 제외" 표기.
@@ -6684,7 +6697,7 @@ async function loadDowntime() {
   } catch (err) {
     if (isStale()) return;
     console.error('[CSM] Downtime 로드 실패:', err);
-    body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">${escHtml(t('errorPrefix'))}: ${escHtml(localizeError(err.message))}</div>`;
+    renderSectionError(body, 'Downtime', err, loadDowntime);
   }
 }
 
@@ -6698,9 +6711,8 @@ function renderDowntime() {
   const failed = _downtimeAll.rows === null;
   const cachedRows = Array.isArray(_downtimeAll.rows) ? _downtimeAll.rows : [];
 
-  if (failed) {
-    const why = _downtimeAll.errorMsg ? ` — ${escHtml(localizeError(_downtimeAll.errorMsg).slice(0, 160))}` : '';
-    body.innerHTML = `<div style="color:#c2185b;font-size:12px;">${escHtml(t('downtimeFailed'))}${why}<br><span style="color:var(--text-muted)">${escHtml(t('retryTabHint'))}</span></div>`;
+  if (failed) { // 공통 오류 UI — 기간·컴포넌트·언어 변경 재렌더에도 원인·[재시도] 유지
+    renderSectionError(body, 'Downtime', new Error(_downtimeAll.errorMsg || 'no response'), loadDowntime);
     return;
   }
   // 🔧 2026-12-09: 상단 기간(periodSelect 1/3/6개월)을 Case 와 같이 적용 — 서버는 1년 1회 조회(리포트 분기와 공유),
@@ -6969,7 +6981,7 @@ async function loadContract() {
   } catch (err) {
     if (isStale()) return;
     console.error('[CSM] Contract 로드 실패:', err);
-    body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">${escHtml(t('errorPrefix'))}: ${escHtml(localizeError(err.message))}</div>`;
+    renderSectionError(body, 'Contract', err, loadContract);
   }
 }
 
@@ -7142,7 +7154,7 @@ async function loadCACV() {
   } catch (err) {
     if (isStale()) return;
     console.error('[CSM] cACV 로드 실패:', err);
-    body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">${escHtml(t('errorPrefix'))}: ${escHtml(localizeError(err.message))}</div>`;
+    renderSectionError(body, 'cACV', err, loadCACV);
   }
 }
 
@@ -7408,7 +7420,7 @@ async function loadConsumption() {
   } catch (err) {
     if (isStale()) return;
     console.error('[CSM] Consumption 로드 실패:', err);
-    body.innerHTML = `<div style="color: #c2185b; font-size: 12px;">${escHtml(t('errorPrefix'))}: ${escHtml(localizeError(err.message))}</div>`;
+    renderSectionError(body, 'Consumption', err, loadConsumption);
   }
 }
 

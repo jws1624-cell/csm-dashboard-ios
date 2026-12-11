@@ -433,6 +433,8 @@ select {
   padding: 40px 20px; text-align: center; color: var(--text-muted); font-size: 13px;
 }
 .error-state { color: var(--error); }
+/* 섹션(상세 탭) 오류: 하단 오류와 같은 형식, 여백만 작게 */
+.section-error { padding: 16px 12px; }
 
 /* ── 케이스 상세 패널 ─────────────────────────────────────────────── */
 .detail-panel {
