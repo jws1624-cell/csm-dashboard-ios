@@ -16,7 +16,7 @@ const MCC_CATALOG_SYS_ID = 'fdac23381b5629105f03dcef9b4bcb7f';
 const MCC_PORTAL_ID = '712616f01bc6295036ac10e69b4bcb80';
 
 const COMPONENTS = {
-  BDC: ['BDC-', 'DS-', 'LOD-ANA', 'HAN-CLS', 'CA-ML-AIC', 'CA-ML-AILP'],
+  BDC: ['BDC-', 'DS-', 'LOD-ANA', 'HAN-CLS', 'CA-ML-AIC', 'CA-ML-AILP', 'CA-DI-'],  // CA-DI: Datasphere Data Flow 재라우팅(2026-12-15)
   BTP: ['BC-CP', 'BC-AI', 'BC-IAM', 'CA-BAS', 'EP-WZ', 'CA-LCA', 'BPI-PA', 'BPI-SIG',
         'MOB-CLD', 'MOB-MBT', 'MOB-SDK-IOS', 'MOB-SDK-ADR', 'CA-ML-IPA', 'CA-JOULE']
 };
