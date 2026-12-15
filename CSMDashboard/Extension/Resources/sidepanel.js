@@ -19,7 +19,7 @@ const MCC_PORTAL_ID = '712616f01bc6295036ac10e69b4bcb80';
 //   접두어는 하이픈 경계 매칭(componentBucket): 'DAS' 는 DAS/DAS-HUB 만, DASH 는 아님.
 //   결정: AI 서비스(CA-ML·CA-GAIF)=BTP, 온프렘 BW·일반 HANA(HAN-DB)·EIM·Sybase·LOD-HCI-DS(Big Data EIM)=Other.
 const COMPONENTS = {
-  BDC: ['BDC', 'DS', 'LOD-ANA', 'CA-DI', 'HAN-CLS', 'DAS', 'BW4-DS'],
+  BDC: ['BDC', 'DS', 'LOD-ANA', 'CA-DI', 'HAN-CLS', 'DAS', 'BW4-DS', 'HAN-DP-SDI-DS'],
   BTP: ['BC-CP', 'BC-AI', 'BC-IAM', 'BC-NEO', 'BC-XS', 'CA-BAS', 'CA-LCA', 'CA-EB', 'BPI-PA',
         'EP-WZ', 'EP-CPP', 'MOB-CLD', 'MOB-MBT', 'MOB-SDK-IOS', 'MOB-SDK-ADR',
         'CA-ML', 'CA-JOULE', 'CA-GAIF', 'LOD-HCI-PI', 'LOD-HCI-IC', 'OPU-API', 'LOD-OCN', 'LOD-CHB']
