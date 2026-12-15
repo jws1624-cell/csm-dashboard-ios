@@ -15,11 +15,23 @@ const DEFAULT_AI_BASE = 'https://csm-case-dashboard.cfapps.ap12.hana.ondemand.co
 const MCC_CATALOG_SYS_ID = 'fdac23381b5629105f03dcef9b4bcb7f';
 const MCC_PORTAL_ID = '712616f01bc6295036ac10e69b4bcb80';
 
+// 🔧 2026-12-15: ITSM 컴포넌트 정의(u_sap_component 기능영역) 기반 통합 매핑 — report-builder·consumption 스킬과 동일.
+//   접두어는 하이픈 경계 매칭(componentBucket): 'DAS' 는 DAS/DAS-HUB 만, DASH 는 아님.
+//   결정: AI 서비스(CA-ML·CA-GAIF)=BTP, 온프렘 BW·일반 HANA(HAN-DB)·EIM·Sybase·LOD-HCI-DS(Big Data EIM)=Other.
 const COMPONENTS = {
-  BDC: ['BDC-', 'DS-', 'LOD-ANA', 'HAN-CLS', 'CA-ML-AIC', 'CA-ML-AILP', 'CA-DI-'],  // CA-DI: Datasphere Data Flow 재라우팅(2026-12-15)
-  BTP: ['BC-CP', 'BC-AI', 'BC-IAM', 'CA-BAS', 'EP-WZ', 'CA-LCA', 'BPI-PA', 'BPI-SIG',
-        'MOB-CLD', 'MOB-MBT', 'MOB-SDK-IOS', 'MOB-SDK-ADR', 'CA-ML-IPA', 'CA-JOULE']
+  BDC: ['BDC', 'DS', 'LOD-ANA', 'CA-DI', 'HAN-CLS', 'DAS', 'BW4-DS'],
+  BTP: ['BC-CP', 'BC-AI', 'BC-IAM', 'BC-NEO', 'BC-XS', 'CA-BAS', 'CA-LCA', 'CA-EB', 'BPI-PA',
+        'EP-WZ', 'EP-CPP', 'MOB-CLD', 'MOB-MBT', 'MOB-SDK-IOS', 'MOB-SDK-ADR',
+        'CA-ML', 'CA-JOULE', 'CA-GAIF', 'LOD-HCI-PI', 'LOD-HCI-IC', 'OPU-API', 'LOD-OCN', 'LOD-CHB']
 };
+function componentBucket(comp) {
+  const c = String(comp || '').toUpperCase().trim();
+  if (!c) return 'OTHER';
+  const hit = (p) => c === p || c.startsWith(p + '-');
+  if (COMPONENTS.BDC.some(hit)) return 'BDC';
+  if (COMPONENTS.BTP.some(hit)) return 'BTP';
+  return 'OTHER';
+}
 
 const DEFAULT_OWNERS = [
   { key: 'musig',    name: 'Musig Kim',     ids: ['1132804','50252316','1160926','7159632','1111210','1204702','1140223'] },
@@ -2478,11 +2490,8 @@ async function applyComponentFilter(gen) {
   });
   if (!allComps) {
     filtered = filtered.filter(c => {
-      const comp = c.u_app_component || '';
-      const isBdc = COMPONENTS.BDC.some(p => comp.startsWith(p));
-      const isBtp = COMPONENTS.BTP.some(p => comp.startsWith(p));
-      const isOther = !isBdc && !isBtp;
-      return (want.bdc && isBdc) || (want.btp && isBtp) || (want.other && isOther);
+      const b = componentBucket(c.u_app_component);
+      return (want.bdc && b === 'BDC') || (want.btp && b === 'BTP') || (want.other && b === 'OTHER');
     });
   }
   currentCases = filtered;
