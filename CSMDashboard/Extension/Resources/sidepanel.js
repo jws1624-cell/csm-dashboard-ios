@@ -1975,6 +1975,7 @@ async function searchUnified(q) {
 
   const localAccounts = await loadKoreaAccounts();
   let accountHits;
+  let accountLookupErr = null; // 🔧 2026-12-16(Codex P2): ITSM 고객사 조회 실패 — 0건이면 '결과 없음' 대신 오류뷰
   if (isNumeric) {
     accountHits = localAccounts.filter(a => String(a.crmId).replace(/^0+/, '') === stripped);
     // 🔧 2026-12-08: 로컬 사전에 없으면 ITSM 고객사 CRM/ERP 정확 매칭(1.6초 실측). 과거엔 로컬만 봐서
@@ -2004,6 +2005,7 @@ async function searchUnified(q) {
         .filter(a => a.crmId && a.name);
     } catch (e) {
       console.warn('[CSM] searchUnified 고객사 ITSM 조회 실패, 로컬만 사용', e.message);
+      accountLookupErr = e;
     }
     const byCrm = new Map();
     for (const a of [...localHits, ...itsmHits]) {
@@ -2018,6 +2020,17 @@ async function searchUnified(q) {
   if (!isCurrent()) return;
   // 🔧 2026-12-08: 고객사 카드를 케이스 조회를 기다리지 않고 먼저 보여준다(케이스 자리는 스켈레톤).
   if (accountHits.length) renderUnified(accountHits, [], q, { casesPending: true });
+  // 🔧 2026-12-16: 고객사 0건(비숫자 입력) = 정상 "검색 결과 없음" — 즉시 표시.
+  //   과거엔 최후수단 short_descriptionLIKE 로 넘어갔는데 인덱스를 못 타 30초 상한에 걸려 abort →
+  //   iOS 는 "세션 확인 중…"에 영구 정지, ext 는 '검색 오류'(고객사명 오타 "Maeil cor" 실측).
+  if (!isNumeric && !accountHits.length) {
+    if (accountLookupErr) {
+      showError(t('searchError'), accountLookupErr.message);
+      return;
+    }
+    renderUnified([], [], q);
+    return;
+  }
 
   // 케이스 조회 후 통합 표시 (고객사 + 케이스)
   try {
@@ -2063,12 +2076,6 @@ async function searchUnified(q) {
         `/api/now/table/sn_customerservice_case?sysparm_query=account.u_sap_crm_bp_numberIN${inClause}^ORDERBYDESCsys_updated_on&sysparm_fields=${fields}&sysparm_display_value=true&sysparm_limit=20`
       );
       caseHits = (data?.result || []).map(normalizeCase);
-    } else {
-      // 고객사 매칭 실패 → 자유 텍스트로 간주, 최후수단 short_description 검색(느림).
-      const data = await itsmFetch(
-        `/api/now/table/sn_customerservice_case?sysparm_query=short_descriptionLIKE${encodeURIComponent(q)}&sysparm_fields=${fields}&sysparm_display_value=true&sysparm_limit=20`
-      );
-      caseHits = (data?.result || []).map(normalizeCase);
     }
 
     if (_myGen !== _searchGen) return; // P1-2: 케이스 조회 await 동안 더 새 검색 시작 → 렌더 금지
@@ -2078,6 +2085,8 @@ async function searchUnified(q) {
     if (_myGen !== _searchGen) return; // P1-2: 늦은 실패 복구도 최신 검색을 덮지 않게
     // 복구: 고객사는 매칭됐는데 케이스 조회만 실패했다면 고객사 결과만이라도 렌더.
     if (accountHits.length) renderUnified(accountHits, [], q);
+    // 🔧 2026-12-16: 그 외(숫자 검색 등) 실패는 오류뷰(재시도)로 — 아무것도 안 그리면 "세션 확인 중…"에 영구 정지.
+    else showError(t('searchError'), e.message);
   }
 }
 
