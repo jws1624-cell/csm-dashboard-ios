@@ -3487,6 +3487,11 @@ async function openMccModal() {
       <div class="modal-body">
         <div id="mccGenerating" class="modal-generating">${t('mccGenerating')}</div>
         <div id="mccForm" class="hidden">
+          <div class="modal-options" id="mccTypeOptions">
+            <div class="modal-opt-label">Type of Request</div>
+            <label class="modal-opt-radio"><input type="radio" name="mccType" value="CIM_TBE_Request" checked> ${escHtml(MccCore.ESCALATION_TYPES.CIM_TBE_Request)}</label>
+            <label class="modal-opt-radio"><input type="radio" name="mccType" value="CCM_Request"> ${escHtml(MccCore.ESCALATION_TYPES.CCM_Request)}</label>
+          </div>
           <div class="modal-field">
             <label>Request Title *</label>
             <input type="text" id="mccTitle" style="font-size:12px;">
@@ -3515,7 +3520,7 @@ async function openMccModal() {
             <label>Already Involved Parties</label>
             <textarea id="mccParties" rows="2"></textarea>
           </div>
-          <div class="modal-options">
+          <div class="modal-options" id="mccActionOptions">
             <div class="modal-opt-label">${t('mccExpectedAction')}</div>
             <label class="modal-opt-radio"><input type="checkbox" id="mccAssignProcessor" checked> Assign Processor</label>
             <label class="modal-opt-radio"><input type="checkbox" id="mccSpeedup"> Speed Up</label>
@@ -3568,6 +3573,11 @@ async function openMccModal() {
   document.getElementById('mccFooter').classList.remove('hidden');
 
   document.getElementById('mccSubmit').onclick = () => submitMcc(c, backdrop);
+  // 🔧 2026-12-16: Type of Request — CCM(Critical Customer Management)은 포털처럼 Expected Action 을 숨긴다(제출 시 전부 false).
+  backdrop.querySelectorAll('input[name="mccType"]').forEach(r => r.addEventListener('change', () => {
+    const type = backdrop.querySelector('input[name="mccType"]:checked')?.value;
+    document.getElementById('mccActionOptions').classList.toggle('hidden', type === 'CCM_Request');
+  }));
 }
 
 function parseMccFields(data, c) {
@@ -3648,7 +3658,8 @@ async function submitMcc(c, backdrop) {
       strategic_involvement: document.getElementById('mccStrategic').value,
       already_involved_parties: document.getElementById('mccParties').value
     });
-    const actions = {
+    const mccType = MccCore.normalizeEscalationType(document.querySelector('input[name="mccType"]:checked')?.value);
+    const actions = mccType === 'CCM_Request' ? { assignProcessor: false, speedup: false, veryHigh: false } : {
       assignProcessor: document.getElementById('mccAssignProcessor').checked,
       speedup: document.getElementById('mccSpeedup').checked,
       veryHigh: document.getElementById('mccVeryHigh').checked
@@ -3676,14 +3687,13 @@ async function submitMcc(c, backdrop) {
     }
     checkContext();
     if (!accountSysId) throw new Error('MCC account identifier is missing');
-    const body = MccCore.buildSubmitPayload({ caseSysId: c.sys_id, accountSysId,
-      priority: c.priority_code || c.priority, fields, actions, dates: evidence });
+    const draft = { escalationType: mccType, caseSysId: c.sys_id, accountSysId,
+      priority: c.priority_code || c.priority, fields, actions, dates: evidence };
+    const body = MccCore.buildSubmitPayload(draft);
     const qs = new URLSearchParams({
       sysparm_processor: 'SAP_MCC_SOS_RP_Utils', sysparm_scope: 'x_sapda_mccsos_app',
-      sysparm_name: 'validateFormOnSubmission', sysparm_account_id: accountSysId,
-      sysparm_escalation_type: 'CIM_TBE_Request', sysparm_u_escalation_solution_area: '1',
-      sysparm_case: c.sys_id, sysparm_cases: '',
-      sysparm_is_this_a_business_down_situation: 'false', sysparm_exclude_reference_link: 'true'
+      sysparm_name: 'validateFormOnSubmission', ...MccCore.buildValidateParams(draft),
+      sysparm_exclude_reference_link: 'true'
     });
     const existsQuery = new URLSearchParams({
       sysparm_processor: 'SAP_MCC_SOS_RP_Utils', sysparm_scope: 'x_sapda_mccsos_app',

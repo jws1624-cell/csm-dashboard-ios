@@ -178,107 +178,7 @@ async function glideAjax(params) {
 }
 
 // ── MCC 제출 ─────────────────────────────────────────────────────────
-async function submitMccEscalation(caseSysId, caseNumber, fields, speedup, veryHigh, assignProcessor, accountSysId, priority) {
-  const gck = await getGck();
-
-  console.log('[bg] submitMccEscalation 호출 - accountSysId 전달값:', accountSysId, 'priority:', priority);
-
-  let accSysId = accountSysId;
-  if (!accSysId) {
-    try {
-      const r = await itsmGet(
-        `/api/now/table/sn_customerservice_case?sysparm_query=number=${encodeURIComponent(caseNumber)}&sysparm_fields=account&sysparm_limit=1&sysparm_display_value=false`
-      );
-      const link = r?.result?.[0]?.account?.link || '';
-      accSysId = link.split('/').pop() || '';
-    } catch (e) {
-      console.warn('[bg] accountSysId 조회 실패 (계속 진행):', e.message);
-    }
-  }
-
-  try {
-    const validation = await glideAjax({
-      sysparm_processor: 'SAP_MCC_SOS_RP_Utils',
-      sysparm_scope: 'x_sapda_mccsos_app',
-      sysparm_name: 'validateFormOnSubmission',
-      sysparm_account_id: accSysId || '',
-      sysparm_escalation_type: 'CIM_TBE_Request',
-      sysparm_u_escalation_solution_area: '1',
-      sysparm_case: caseSysId,
-      sysparm_cases: '',
-      sysparm_is_this_a_business_down_situation: 'false',
-    });
-    console.log('[bg] MCC 검증 결과:', validation);
-  } catch (e) {
-    console.warn('[bg] MCC 검증 실패 (계속 진행):', e.message);
-  }
-
-  const itemGuid = crypto.randomUUID();
-  const casePriority = (priority || '3').toString().charAt(0);
-  const body = {
-    sysparm_item_guid: itemGuid,
-    variables: {
-      u_escalation_type: 'CIM_TBE_Request',
-      case_s: caseSysId,
-      u_customer_3: accSysId || '',
-      case_priority: casePriority,
-      u_escalation_solution_area: '1',
-      speed_up: speedup ? 'true' : 'false',
-      assign_processor: assignProcessor ? 'true' : 'false',
-      raise_priority_to_very_high: veryHigh ? 'true' : 'false',
-      is_this_a_business_down_situation: 'false',
-      expected_action: 'false',
-      role_allowed: 'Yes',
-      type_helper: '',
-      case_list: '',
-      request_description: '',
-      for_more_information: '<p></p>\n<p></p>',
-      affected_business_solution_and_system_landscape_of_customer: '',
-      u_install_base_items: '',
-      u_go_live_date: '',
-      u_planned_close_date: '',
-      u_planned_service_start_date: '',
-      license_contract_subscription_volume_per_year: '',
-      request_title: fields.title,
-      business_impact: fields.businessImpact,
-      affected_business_process: fields.affectedProcess,
-      how_they_are_affected: fields.howAffected,
-      upcoming: fields.dueDates,
-      strategic_involvement: fields.strategicInvolvement,
-      already_involved_parties: fields.involvedParties,
-    },
-    get_portal_messages: 'true',
-    sysparm_no_validation: 'true',
-    engagement_channel: 'sp',
-    referrer: null
-  };
-
-  console.log('[bg] MCC 제출 페이로드:', JSON.stringify(body, null, 2));
-
-  const r = await fetch(`${ITSM_BASE}/api/sn_sc/v1/servicecatalog/items/${MCC_CATALOG_SYS_ID}/submit_producer`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      'X-UserToken': gck,
-      'X-Transaction-Source': `Interface=Web,Interface-Name=MCCSOS,Interface-Type=Service Portal,Interface-SysID=${MCC_PORTAL_ID}`
-    },
-    body: JSON.stringify(body)
-  });
-  if (r.status === 401) { _gck = null; throw new Error('ITSM 세션 만료'); }
-  if (!r.ok) {
-    const txt = await r.text().catch(() => '');
-    throw new Error(`MCC 제출 ${r.status}: ${txt.slice(0, 200)}`);
-  }
-  const result = await r.json();
-  console.log('[bg] MCC 제출 응답:', JSON.stringify(result, null, 2));
-  const ritm = result?.result?.number || result?.result?.sys_id || '';
-  if (!ritm || ritm === '-1') {
-    throw new Error(`MCC 제출 응답에 유효한 RITM 번호 없음: ${JSON.stringify(result)}`);
-  }
-  return ritm;
-}
+// 🔧 2026-12-16: 옛 MCC_SUBMIT 백그라운드 제출 경로 제거 — 보내는 곳이 없고(제출은 sidepanel submitMcc), CIM 고정·검증 실패 무시였다.
 
 // ── 메시지 핸들러 ─────────────────────────────────────────────────────
 browserAPI.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -320,11 +220,8 @@ browserAPI.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 
   if (msg.type === 'MCC_SUBMIT') {
-    const { caseSysId, caseNumber, fields, speedup, veryHigh, assignProcessor, accountSysId, priority } = msg;
-    submitMccEscalation(caseSysId, caseNumber, fields, speedup, veryHigh, assignProcessor, accountSysId, priority)
-      .then(ritm => sendResponse({ ok: true, ritm }))
-      .catch(e => { console.error('[bg] MCC 오류:', e); sendResponse({ ok: false, error: e.message }); });
-    return true;
+    sendResponse({ ok: false, error: 'MCC_SUBMIT background path retired; submit from the panel MCC form.' });
+    return false;
   }
 
   if (msg.type === 'ITSM_UPLOAD') {

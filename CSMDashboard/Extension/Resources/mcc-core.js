@@ -9,6 +9,28 @@
   const UNKNOWN = 'Not confirmed in the case record.';
   const CATALOG_ID = 'fdac23381b5629105f03dcef9b4bcb7f';
   const PORTAL_ID = '712616f01bc6295036ac10e69b4bcb80';
+  // MCC "Type of Request"(u_escalation_type) — ITSM question_choice 실측(2026-12-16). MCC Support/Global Escalation 은 미지원.
+  //   CCM 포털 동작(클라이언트 스크립트): case_s 숨김·case_list 표시, Expected Action 3종 숨김·false, very_high_check 없음.
+  const ESCALATION_TYPES = {
+    CIM_TBE_Request: 'Request escalation of a single customer case (Critical Incident Management or Business Down Management)',
+    CCM_Request: 'Request escalation for one or more cases of high complexity (Critical Customer Management)',
+  };
+  const DEFAULT_ESCALATION_TYPE = 'CIM_TBE_Request';
+  function normalizeEscalationType(value) {
+    const v = String(value == null ? '' : value).trim();
+    if (!v) return DEFAULT_ESCALATION_TYPE;
+    const alias = { cim: 'CIM_TBE_Request', ccm: 'CCM_Request' }[v.toLowerCase()];
+    if (alias) return alias;
+    if (Object.prototype.hasOwnProperty.call(ESCALATION_TYPES, v)) return v;
+    throw new Error(`Unsupported MCC escalation type: ${v}`);
+  }
+  function isCcm(draft) { return normalizeEscalationType(draft && draft.escalationType) === 'CCM_Request'; }
+  // validateFormOnSubmission 파라미터 — CCM 은 sysparm_case='' · sysparm_cases=<현재 케이스>(포털 onSubmit 과 동일, 실측 isValid:true).
+  function buildValidateParams(draft) {
+    const ccm = isCcm(draft);
+    return { sysparm_account_id: draft.accountSysId, sysparm_escalation_type: normalizeEscalationType(draft.escalationType), sysparm_u_escalation_solution_area: '1',
+      sysparm_case: ccm ? '' : draft.caseSysId, sysparm_cases: ccm ? draft.caseSysId : '', sysparm_is_this_a_business_down_situation: 'false' };
+  }
   function text(value) {
     if (value == null) return '';
     if (typeof value === 'object') return String(value.display_value ?? value.displayvalue ?? value.value ?? '');
@@ -73,23 +95,26 @@ ${JSON.stringify(c, null, 2)}`;
   }
   function buildSubmitPayload(draft) {
     if (!draft.caseSysId || !draft.accountSysId) throw new Error('MCC draft is missing case/account identifiers');
-    const fields = validateFields(draft.fields), a = normalizeActions(draft.actions), dates = draft.dates || {};
-    if (!a.assignProcessor && !a.speedup && !a.veryHigh) throw new Error('Select an MCC expected action');
+    const type = normalizeEscalationType(draft.escalationType), ccm = type === 'CCM_Request';
+    const fields = validateFields(draft.fields), dates = draft.dates || {};
+    // CCM: 포털이 Expected Action 을 숨기고 false 로 강제한다 → 가드 없음, 전부 false.
+    const a = ccm ? { assignProcessor: false, speedup: false, veryHigh: false } : normalizeActions(draft.actions);
+    if (!ccm && !a.assignProcessor && !a.speedup && !a.veryHigh) throw new Error('Select an MCC expected action');
     // The producer uses this GUID as the new escalation's sys_id. Reusing the
     // case's task ID aborts insertion, even when its notification claims success.
     if (!crypto?.randomUUID) throw new Error('Secure UUID generation is unavailable for MCC submission');
     return {
       sysparm_item_guid: crypto.randomUUID().replace(/-/g, ''), get_portal_messages: 'true', sysparm_no_validation: 'true', engagement_channel: 'sp', referrer: null,
       variables: {
-        u_escalation_type: 'CIM_TBE_Request', case_s: draft.caseSysId, u_customer_3: draft.accountSysId,
-        case_priority: raw(draft.priority || '3').charAt(0), u_escalation_solution_area: '1',
+        u_escalation_type: type, case_s: ccm ? '' : draft.caseSysId, u_customer_3: draft.accountSysId,
+        case_priority: ccm ? '' : raw(draft.priority || '3').charAt(0), u_escalation_solution_area: '1',
         speed_up: String(a.speedup), assign_processor: String(a.assignProcessor), raise_priority_to_very_high: String(a.veryHigh),
-        is_this_a_business_down_situation: 'false', expected_action: 'false', role_allowed: 'Yes', type_helper: '', case_list: '', request_description: '',
+        is_this_a_business_down_situation: 'false', expected_action: 'false', role_allowed: 'Yes', type_helper: '', case_list: ccm ? draft.caseSysId : '', request_description: '',
         for_more_information: '<p></p>\n<p></p>', affected_business_solution_and_system_landscape_of_customer: '', u_install_base_items: '',
         u_go_live_date: raw(dates.goLiveDate), u_planned_close_date: raw(dates.plannedCloseDate), u_planned_service_start_date: raw(dates.plannedServiceStartDate),
         license_contract_subscription_volume_per_year: '', ...fields,
       },
     };
   }
-  return { FIELD_KEYS, UNKNOWN, CATALOG_ID, PORTAL_ID, text, raw, normalizeCaseEvidence, buildMccPrompt, normalizeFields, validateFields, normalizeActions, parsePreflightAnswer, assertPreflightResult, buildSubmitPayload };
+  return { FIELD_KEYS, UNKNOWN, CATALOG_ID, PORTAL_ID, ESCALATION_TYPES, DEFAULT_ESCALATION_TYPE, normalizeEscalationType, isCcm, buildValidateParams, text, raw, normalizeCaseEvidence, buildMccPrompt, normalizeFields, validateFields, normalizeActions, parsePreflightAnswer, assertPreflightResult, buildSubmitPayload };
 });
