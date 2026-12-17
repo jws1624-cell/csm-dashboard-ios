@@ -1402,11 +1402,10 @@ async function renderFavouriteList() {
   const startKey = selectedOwnerKey;
 
   await loadFavourites();
-  // #2(P2): watch 상태(buildCaseItemHtml의 watching)는 myEmail 에 의존한다. init 에서 선제
-  //   loadMyUser 를 뺐으므로, Favourite 케이스를 ITSM 기능으로서 렌더하기 직전에 lazy 로 사용자
-  //   정보를 확보해야 "이미 구독 중"이 watching=false 로 잘못 그려지고 재클릭이 구독해제 대신
-  //   같은 이메일을 다시 PATCH 하는 회귀를 막는다.
-  if (!myEmail) await loadMyUser().catch(() => {});
+  // 🔧 2026-12-17: 여기서 `await loadMyUser()` 를 하면 itsmFetch→ensureSession('itsm')(세션 없으면 90초+)
+  //   동안 로컬 저장소 목록조차 안 그려져 "Favourite 탭 클릭이 안 됨"이 된다. watch 표시(myEmail)는
+  //   저장 스냅샷엔 watch_list 가 없어 첫 렌더와 무관하고, 아래 백그라운드 상태 갱신(watch_list 조회)
+  //   시점에만 필요 → 그쪽에서 병렬 확보 후 재렌더한다(#2(P2) 회귀 방지 유지).
 
   // ⚠️ 탭 변경 감지 → 렌더링 중단
   if (selectedOwnerKey !== startKey) {
@@ -1486,6 +1485,8 @@ async function renderFavouriteList() {
 
       // 백그라운드로 상태값 갱신 (20건씩 청크 병렬 처리)
       (async () => {
+        // watch 상태 계산용 myEmail — 상태 조회와 병렬로 확보(렌더는 막지 않음).
+        const userReady = myEmail ? Promise.resolve() : loadMyUser().catch(() => {});
         const CHUNK = 20;
         const chunks = [];
         for (let i = 0; i < cases.length; i += CHUNK) chunks.push(cases.slice(i, i + CHUNK));
@@ -1497,6 +1498,7 @@ async function renderFavouriteList() {
             ).then(d => Array.isArray(d?.result) ? d.result : []).catch(() => []);
           })
         )).flat();
+        await userReady;
 
         allFetched.forEach(raw => {
           const el = list.querySelector(`.fav-case-item[data-sysid="${raw.sys_id}"]`);
