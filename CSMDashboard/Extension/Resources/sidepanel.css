@@ -387,10 +387,10 @@ select {
 }
 
 .watch-btn {
-  background: none; border: none; cursor: pointer; padding: 2px 4px;
+  /* 표시 전용(클릭 동작 없음) — 등록/해제는 W 패널. 클릭은 케이스 열기로 통과 */
+  background: none; border: none; cursor: inherit; padding: 2px 4px;
   font-size: 14px; line-height: 1; border-radius: 3px; flex-shrink: 0;
 }
-.watch-btn:hover { background: rgba(0,0,0,0.06); }
 .watch-btn.watching { filter: none; }
 .watch-btn:not(.watching) { opacity: 0.35; }
 

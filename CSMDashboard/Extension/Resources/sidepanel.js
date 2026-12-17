@@ -1367,34 +1367,74 @@ function buildQuery(crmId, days, stateCodes) {
 // 기존 sc_req_item 조회(checkMccEscalation)는 403(권한없음)으로 항상 false 였고,
 // 30회 병렬 조회로 목록 렌더를 블록하기만 했음 → 제거. normalizeCase 의 mcc_escalated 사용.
 
-// ── Watch list 토글 ─────────────────────────────────────────────────
-async function toggleWatch(caseItem, watchBtn) {
-  if (!myEmail) {
-    await loadMyUser();
-    if (!myEmail) { showToast(t('loginError'), 'error'); return; }
-  }
-  const watching = watchBtn.classList.contains('watching');
-  const currentList = (caseItem.watch_list || '').split(',').map(s => s.trim()).filter(Boolean);
-  let newList;
-  if (watching) {
-    newList = currentList.filter(e => !e.includes(myEmail.split('@')[0]));
-  } else {
-    if (!currentList.includes(myEmail)) currentList.push(myEmail);
-    newList = currentList;
-  }
-  try {
-    const resp = await itsmFetch(`/api/now/table/sn_customerservice_case/${caseItem.sys_id}__PATCH__${JSON.stringify({ watch_list: newList.join(',') })}`);
-    caseItem.watch_list = newList.join(',');
-    if (watching) {
-      watchBtn.classList.remove('watching');
-      watchBtn.title = t('watchAdding');
-    } else {
-      watchBtn.classList.add('watching');
-      watchBtn.title = `${t('watchViewing')}: ${newList.join(', ')}`;
-    }
-  } catch (e) {
-    showToast(t('watchUpdateFailed') + ': ' + e.message, 'error');
-  }
+// ── Watch list 항목 판정 (2026-12-17) ────────────────────────────────
+// watch_list 는 glide_list: raw value 는 sys_user sys_id 또는 이메일 텍스트, display 는 "이름 (I번호)" 또는 이메일.
+//   과거엔 display(=true) 만 받아 이메일 local-part 포함 여부로 "나"를 판정 → sys_id 참조로 등록된 케이스는
+//   👁 꺼짐, 토글하면 로컬값이 이메일로 바뀌어 잠깐 맞다가 재조회 시 다시 틀어짐. 게다가 PATCH 에 display(이름)를
+//   그대로 보내 다른 사람 참조를 텍스트로 망가뜨릴 수 있었다. → 나 판정은 이메일·sys_id·표시이름 정확일치,
+//   변경은 항상 직전에 raw 를 재조회해 raw 로만 PATCH.
+function splitWatch(s) {
+  return String(s || '').split(',').map(x => x.trim()).filter(Boolean);
+}
+
+function isMeWatchEntry(entry, me) {
+  const e = String(entry || '').trim().toLowerCase();
+  if (!e || !me) return false;
+  const eq = (v) => !!v && e === String(v).trim().toLowerCase();
+  return eq(me.email) || eq(me.sysId) || eq(me.name);
+}
+
+function watchListHasMe(list, me) {
+  return splitWatch(list).some(e => isMeWatchEntry(e, me));
+}
+
+// raw(sys_id/이메일) 와 display(이름/이메일) 를 순서대로 짝짓는다. 개수가 다르면 label=raw 로 안전 폴백.
+function pairWatchEntries(rawStr, displayStr) {
+  const raw = splitWatch(rawStr);
+  const disp = splitWatch(displayStr);
+  return raw.map((r, i) => ({ raw: r, label: raw.length === disp.length ? disp[i] : r }));
+}
+
+function myWatchIdentity() {
+  return { email: myEmail || '', sysId: myUserId || '', name: myUserName || '' };
+}
+
+async function fetchWatchList(sysId) {
+  const d = await itsmFetch(`/api/now/table/sn_customerservice_case/${sysId}?sysparm_fields=watch_list&sysparm_display_value=all`);
+  const w = d?.result?.watch_list;
+  const raw = (w && typeof w === 'object') ? String(w.value || '') : String(w || '');
+  return { raw, display: getStr(w) };
+}
+
+// 케이스 객체(selectedCase·currentCases)와 목록 👁 버튼을 최신 watch_list 로 맞춘다.
+function syncWatchUi(sysId, w, extraBtn) {
+  const me = myWatchIdentity();
+  const on = watchListHasMe(w.raw, me) || watchListHasMe(w.display, me);
+  [selectedCase, ...(currentCases || [])].forEach(c => {
+    if (c && c.sys_id === sysId) { c.watch_list = w.display; c.watch_list_raw = w.raw; }
+  });
+  const btns = [...document.querySelectorAll(`.watch-btn[data-sysid="${sysId}"]`)];
+  if (extraBtn && !btns.includes(extraBtn)) btns.push(extraBtn);
+  btns.forEach(btn => {
+    btn.classList.toggle('watching', on);
+    btn.setAttribute('data-watchlist', w.display);
+    btn.title = on ? `${t('watchViewing')} (${w.display})` : t('watchAdding');
+  });
+  return on;
+}
+
+// 서버 raw 재조회 → mutate(entries) 가 새 raw 배열 반환(null 이면 변경 없음) → raw 로 PATCH → 재조회·UI 동기화.
+async function updateWatchList(sysId, mutate, extraBtn) {
+  const cur = await fetchWatchList(sysId);
+  const entries = pairWatchEntries(cur.raw, cur.display);
+  const next = mutate(entries);
+  if (!next || next.join(',') === entries.map(e => e.raw).join(',')) { syncWatchUi(sysId, cur, extraBtn); return cur; }
+  const joined = next.join(',');
+  await itsmFetch(`/api/now/table/sn_customerservice_case/${sysId}__PATCH__${JSON.stringify({ watch_list: joined })}`);
+  let fresh;
+  try { fresh = await fetchWatchList(sysId); } catch (_) { fresh = { raw: joined, display: next.join(', ') }; }
+  syncWatchUi(sysId, fresh, extraBtn);
+  return fresh;
 }
 
 // ── 렌더: 고객사 리스트 ──────────────────────────────────────────────
@@ -1548,7 +1588,6 @@ function bindFavCaseEvents(list) {
     el.dataset.bound = '1';
     el.addEventListener('click', async (e) => {
       if (e.target.classList.contains('case-fav-btn')) return;
-      if (e.target.classList.contains('watch-btn')) return;
       if (el.classList.contains('fav-pending-remove')) return;
       const sysId = el.dataset.sysid;
       el.style.cursor = 'wait';
@@ -1704,7 +1743,7 @@ function escHtml(s) {
 
 // ── 렌더: 케이스 리스트 ─────────────────────────────────────────────
 function buildCaseItemHtml(c, extraClass = '') {
-  const watching = myEmail && (c.watch_list || '').includes(myEmail.split('@')[0]);
+  const watching = !!myEmail && watchListHasMe(c.watch_list, myWatchIdentity());
   const watchTitle = watching ? `${t('watchViewing')} (${c.watch_list})` : t('watchAdding');
   const isFavCase = isFavouriteCase(c.sys_id);
   const stateChanged = isCaseStateChanged(c.sys_id, c.state_code);
@@ -1721,7 +1760,7 @@ function buildCaseItemHtml(c, extraClass = '') {
           ${priorityBadge(c.priority_code, c.priority)}
           ${stateBadgeHtml}
           ${c.mcc_escalated ? '<span class="mcc-badge">⚡ MCC</span>' : ''}
-          <button class="watch-btn ${watching ? 'watching' : ''}" title="${escHtml(watchTitle)}" data-sysid="${c.sys_id}">👁</button>
+          <span class="watch-btn ${watching ? 'watching' : ''}" title="${escHtml(watchTitle)}" data-sysid="${c.sys_id}">👁</span>
         </div>
       </div>
       <div class="case-account">${escHtml(c.account)}</div>
@@ -1761,18 +1800,12 @@ async function renderCaseList(cases, gen) {
   if (!list._delegated) {
     list._delegated = true;
     list.addEventListener('click', async (e) => {
-      const btn = e.target.closest('.watch-btn');
       const favBtn = e.target.closest('.case-fav-btn');
       const item = e.target.closest('.case-item');
       if (!item) return;
       const sysId = item.dataset.sysid;
       const c = currentCases.find(x => x.sys_id === sysId);
 
-      if (btn) {
-        e.stopPropagation();
-        if (c) await toggleWatch(c, btn);
-        return;
-      }
       if (favBtn) {
         e.stopPropagation();
         if (!c) return;
@@ -2146,7 +2179,7 @@ function renderUnified(accountHits, caseHits, q, opts = {}) {
 
   list.querySelectorAll('.case-item').forEach(el => {
     el.addEventListener('click', async e => {
-      if (e.target.closest('.case-fav-btn') || e.target.closest('.watch-btn')) return;
+      if (e.target.closest('.case-fav-btn')) return;
       const sysId = el.dataset.sysid;
       el.style.cursor = 'wait';
       try {
@@ -3281,8 +3314,8 @@ async function toggleWatchPanel() {
     // ITSM에서 최신 watch_list 재조회 후 렌더
     if (selectedCase) {
       try {
-        const data = await itsmFetch(`/api/now/table/sn_customerservice_case/${selectedCase.sys_id}?sysparm_fields=watch_list&sysparm_display_value=true`);
-        selectedCase.watch_list = getStr(data?.result?.watch_list);
+        const w = await fetchWatchList(selectedCase.sys_id);
+        syncWatchUi(selectedCase.sys_id, w);
       } catch (e) { /* 실패 시 기존값 사용 */ }
     }
     renderWatchMembers();
@@ -3310,10 +3343,12 @@ function debounceWatchSearch(e) {
 function renderWatchMembers() {
   if (!selectedCase) return;
   if (!myEmail) { loadMyUser().then(renderWatchMembers); return; }
-  const raw = (selectedCase.watch_list || '').split(',').map(s => s.trim()).filter(Boolean);
-  const myId = myEmail.split('@')[0];
-  const iWatching = raw.some(e => e.includes(myId));
-  const others = raw.filter(e => !e.includes(myId));
+  const me = myWatchIdentity();
+  // raw 미확보(패널 재조회 실패 등)면 display 를 raw 자리에 둔다 — 변경은 updateWatchList 가 항상 raw 재조회.
+  const entries = pairWatchEntries(selectedCase.watch_list_raw ?? selectedCase.watch_list, selectedCase.watch_list);
+  const mine = (e) => isMeWatchEntry(e.raw, me) || isMeWatchEntry(e.label, me);
+  const iWatching = entries.some(mine);
+  const others = entries.filter(e => !mine(e));
   const el = document.getElementById('watchMembers');
   el.innerHTML = `
     <div class="watch-me-row">
@@ -3322,10 +3357,10 @@ function renderWatchMembers() {
         ${iWatching ? t('watchViewing') : t('watchAdding')}
       </button>
     </div>
-    ${others.map(email => `
+    ${others.map(e => `
       <div class="watch-member-row">
-        <span class="watch-member-email">${escHtml(email)}</span>
-        <button class="watch-remove-btn" data-email="${escHtml(email)}" title="${t('watchRemove')}">✕</button>
+        <span class="watch-member-email">${escHtml(e.label)}</span>
+        <button class="watch-remove-btn" data-raw="${escHtml(e.raw)}" data-label="${escHtml(e.label)}" title="${t('watchRemove')}">✕</button>
       </div>`).join('')}
     ${!iWatching && !others.length ? `<div class="watch-empty">${t('watchNoOne')}</div>` : ''}`;
 
@@ -3335,7 +3370,7 @@ function renderWatchMembers() {
   };
   el.querySelectorAll('.watch-remove-btn').forEach(btn => {
     btn.onclick = async () => {
-      await removeFromWatchList(btn.dataset.email);
+      await removeFromWatchList(btn.dataset.raw, btn.dataset.label);
       renderWatchMembers();
     };
   });
@@ -3343,39 +3378,26 @@ function renderWatchMembers() {
 
 async function toggleWatchSelf() {
   if (!myEmail) { await loadMyUser(); if (!myEmail) return; }
-  const myId = myEmail.split('@')[0];
-  const raw = (selectedCase.watch_list || '').split(',').map(s => s.trim()).filter(Boolean);
-  const watching = raw.some(e => e.includes(myId));
-  const newList = watching
-    ? raw.filter(e => !e.includes(myId))
-    : [...raw, myEmail];
-  await patchWatchList(newList);
+  const me = myWatchIdentity();
+  const mine = (e) => isMeWatchEntry(e.raw, me) || isMeWatchEntry(e.label, me);
+  await updateWatchList(selectedCase.sys_id, (entries) => entries.some(mine)
+    ? entries.filter(e => !mine(e)).map(e => e.raw)
+    : [...entries.map(e => e.raw), myUserId || myEmail]);
 }
 
-async function removeFromWatchList(email) {
-  const raw = (selectedCase.watch_list || '').split(',').map(s => s.trim()).filter(Boolean);
-  const newList = raw.filter(e => e !== email);
-  await patchWatchList(newList);
+// key = 렌더 시점의 raw(또는 raw 미확보 시 label). 재조회한 raw/label 어느 쪽과 같아도 제거.
+async function removeFromWatchList(key, label) {
+  await updateWatchList(selectedCase.sys_id, (entries) =>
+    entries.filter(e => e.raw !== key && e.label !== key && !(label && e.label === label)).map(e => e.raw));
 }
 
-async function addToWatchList(email) {
-  const raw = (selectedCase.watch_list || '').split(',').map(s => s.trim()).filter(Boolean);
-  if (raw.includes(email)) return;
-  await patchWatchList([...raw, email]);
-}
-
-async function patchWatchList(newList) {
-  const joined = newList.join(',');
-  await itsmFetch(`/api/now/table/sn_customerservice_case/${selectedCase.sys_id}__PATCH__${JSON.stringify({ watch_list: joined })}`);
-  selectedCase.watch_list = joined;
-  // 목록의 해당 케이스 아이템 watch 버튼도 갱신
-  const myId = myEmail ? myEmail.split('@')[0] : '';
-  const iWatching = myId && newList.some(e => e.includes(myId));
-  const listBtn = document.querySelector(`.watch-btn[data-sysid="${selectedCase.sys_id}"]`);
-  if (listBtn) {
-    listBtn.classList.toggle('watching', iWatching);
-    listBtn.title = iWatching ? `${t('watchViewing')}: ${joined}` : t('watchAdding');
-  }
+// user = { sysId, email, name } (검색 결과). 참조로 남도록 sys_id 우선, 없으면 이메일.
+async function addToWatchList(user) {
+  const u = typeof user === 'string' ? { email: user } : (user || {});
+  const val = u.sysId || u.email;
+  if (!val) return;
+  await updateWatchList(selectedCase.sys_id, (entries) =>
+    entries.some(e => isMeWatchEntry(e.raw, u) || isMeWatchEntry(e.label, u)) ? null : [...entries.map(e => e.raw), val]);
 }
 
 async function searchWatchUsers(q) {
@@ -3391,17 +3413,18 @@ async function searchWatchUsers(q) {
       resultsEl.innerHTML = `<div class="watch-searching">${t('watchNoResult')}</div>`;
       return;
     }
-    const currentList = (selectedCase.watch_list || '').split(',').map(s => s.trim()).filter(Boolean);
+    const entries = pairWatchEntries(selectedCase.watch_list_raw ?? selectedCase.watch_list, selectedCase.watch_list);
     resultsEl.innerHTML = users.map(u => {
       const email = getStr(u.email);
       const name = getStr(u.name);
-      const already = currentList.includes(email);
+      const ident = { sysId: getStr(u.sys_id), email, name };
+      const already = entries.some(e => isMeWatchEntry(e.raw, ident) || isMeWatchEntry(e.label, ident));
       return `<div class="watch-result-row ${already ? 'already' : ''}" data-email="${escHtml(email)}">
         <div class="watch-result-info">
           <span class="watch-result-name">${escHtml(name)}</span>
           <span class="watch-result-email">${escHtml(email)}</span>
         </div>
-        <button class="watch-add-btn" ${already ? 'disabled' : ''} data-email="${escHtml(email)}">
+        <button class="watch-add-btn" ${already ? 'disabled' : ''} data-email="${escHtml(email)}" data-sysid="${escHtml(ident.sysId)}" data-name="${escHtml(name)}">
           ${already ? '✓' : t('watchAddBtn')}
         </button>
       </div>`;
@@ -3410,7 +3433,7 @@ async function searchWatchUsers(q) {
       btn.onclick = async () => {
         btn.disabled = true;
         btn.textContent = t('watchAdding2');
-        await addToWatchList(btn.dataset.email);
+        await addToWatchList({ sysId: btn.dataset.sysid, email: btn.dataset.email, name: btn.dataset.name });
         btn.textContent = '✓';
         renderWatchMembers();
       };
