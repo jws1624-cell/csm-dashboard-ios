@@ -5712,16 +5712,32 @@ async function one360GetConsumptionTrend(accountId, saId, metricId) {
 // ONE360 BTP Credit(CPEA/BTPEA/PAYGO) — subscription datablock에 없는 사용량기반 소비.
 //   royalty(reporting.ondemand.com XLSX) 대체(2026-12): 크롬 ext 와 동형으로 relay 캐시의 credit
 //   usageBased 를 그대로 쓴다. credit shape = { ok, reason, balanceTrend[], serviceByMonth[], lineItems[] }.
-//   사파리(iOS)는 credit live datablock 경로가 아직 없으므로 캐시 HIT 에서만 데이터가 온다
-//   (pinned/동적편입 고객은 캐시에 있음). 캐시 MISS 면 {ok:false, reason:'NOT_FETCHED'} —
-//   creditFailHint(ONE360 SSO 기준, 사내 VPN 문구 없음)로 안내된다.
+//   캐시 HIT 이면 캐시, MISS 면 크롬 ext(background ONE360_BTP_CREDIT)와 동일하게 직접 조회한다.
+//   🔧 2026-12-18: 과거 1c32f6d(크롬 동형 이식) 때 ext 의 live 경로(btp-credit-payload.js)를 빠뜨려
+//   캐시 MISS 고객은 항상 NOT_FETCHED 였다. 공유 빌더로 ① balance → 최신 청구월 → ② 그 월/연도로 service.
 async function one360GetCredit(crmId) {
   // read-through: consumption 캐시 HIT 이면 adapted.usageBased(credit shape)를 그대로 반환.
   try {
     const adapted = await one360ConsumptionCacheGet(crmId);
     if (adapted && adapted.usageBased && adapted.usageBased.ok) return adapted.usageBased;
-  } catch (_) { /* 캐시 실패는 조용히 무시 → NOT_FETCHED */ }
-  return { ok: false, reason: 'NOT_FETCHED' };
+  } catch (_) { /* 캐시 실패는 조용히 무시 → live */ }
+  const out = { source: 'one360-btp-credit', ok: false, balanceTrend: [], serviceByMonth: [], lineItems: [] };
+  const BP = self.BtpCreditPayload;
+  if (!BP) { out.reason = 'PAYLOAD_NOT_LOADED'; return out; }
+  try {
+    const balReq = BP.buildBtpBalanceRequest(crmId);
+    const balRows = await one360Fetch(balReq.datablockId, balReq.payload, 'one360.for.sap', balReq.version);
+    out.balanceTrend = (balRows || []).map(r => r.values || r);
+    const billMonth = BP.latestBilledMonth(balRows) || BP.prevMonthYm();
+    const svcReq = BP.buildBtpServiceRequest(crmId, BP.saCodeForMonth(billMonth), billMonth);
+    const svcRows = await one360Fetch(svcReq.datablockId, svcReq.payload, 'one360.for.sap', svcReq.version);
+    out.serviceByMonth = (svcRows || []).map(r => r.values || r);
+    out.latestMonth = billMonth;
+    out.ok = true;
+  } catch (e) {
+    out.reason = 'EXCEPTION_' + (e && e.message ? e.message : 'unknown');
+  }
+  return out;
 }
 
 // cACV 행을 요청 연도로 자른다(캐시 기본 범위는 최근 ~14개월이라 전년 말이 섞임). _fresh 보존.
