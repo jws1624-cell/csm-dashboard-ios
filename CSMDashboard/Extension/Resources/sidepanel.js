@@ -5459,7 +5459,7 @@ async function one360FetchOnce(dbId, payload, host, version) {
 // ONE360 datablock fetch (popup 직접 호출). 세션 확보/대기는 CSMSession.ensureSession이 담당.
 // 세션 확보 후 실제 조회 → 그 사이 끊겼으면(401/403/400/405/opaqueredirect) 1회 재확보+재시도.
 // 반환: rows 배열. 세션 확보 실패/HTML 응답이면 throw.
-async function one360Fetch(dbId, payload, host = ONE360_HOST, version = '453') {
+async function one360Fetch(dbId, payload, host = ONE360_HOST, version = globalThis.One360RequestProfiles.appVersion) { // ONE360 앱 버전 단일 정본(profiles appVersion). fallback 전용
   if (!(await window.CSMSession.ensureSession('one360'))) {
     throw new Error('ONE360 세션 확보 실패 — Safari에서 one360.for.sap 로그인 상태를 확인하세요.');
   }

@@ -1,4 +1,4 @@
-// downtime-payload.js — Downtime Events datablock POST 바디 빌더 (version 539)
+// downtime-payload.js — Downtime Events datablock POST 바디 빌더 (version = one360-request-profiles appVersion)
 // 역공학 근거: 다운타임이벤트.har (2026-11-22 라이브 캡처) — ONE360 Cloud Availability 탭
 //            하단 downtime event 테이블 요청. datablock cb39593b, LG Innotek 254행 200 검증.
 //
@@ -14,7 +14,12 @@
   'use strict';
 
   var DOWNTIME_DB = 'cb39593b-ac15-4371-9619-daa82bededb0';
-  var DOWNTIME_VERSION = '539';
+  // ONE360 앱 버전 = one360-request-profiles.js appVersion 단일 정본. 로드 순서와 무관하게 요청 생성 시점에 읽는다.
+  function appVersion() {
+    var b = (typeof module !== 'undefined' && module.exports) ? require('./one360-request-profiles') : root.One360RequestProfiles;
+    if (!b || !b.appVersion) throw new Error('ONE360_APP_VERSION_MISSING: one360-request-profiles.js not loaded');
+    return String(b.appVersion);
+  }
 
   // 테이블 호출 columns. CUSTOMER_ID는 스코프 라벨용(테이블 미노출).
   // 🚀 1단계 조회: 이벤트 레벨 SOLUTION_AREA/SUB_SOLUTION_AREA/SYSTEM_ROLE 포함 → 테넌트 드릴다운 불필요.
@@ -98,7 +103,7 @@
     var fromDay = (opts && /^\d{4}-\d{2}-\d{2}$/.test(String(opts.fromDay || ''))) ? String(opts.fromDay) : null;
     return {
       datablockId: DOWNTIME_DB,
-      version: DOWNTIME_VERSION,
+      version: appVersion(),
       payload: {
         filters: dtFilterBlock([
           { column: 'START_DATE', operator: 'GT_EQ', values: [fromDay || '${exp:currentDay-1y}'] },
@@ -153,7 +158,6 @@
 
   var api = {
     DOWNTIME_DB: DOWNTIME_DB,
-    DOWNTIME_VERSION: DOWNTIME_VERSION,
     DOWNTIME_COLUMNS: DOWNTIME_COLUMNS,
     padCrm: padCrm,
     spcUrl: spcUrl,
@@ -167,6 +171,7 @@
   };
 
   // node (테스트) + 브라우저(background.js importScripts / sidepanel window) 양쪽 export.
+  Object.defineProperty(api, 'DOWNTIME_VERSION', { enumerable: true, get: appVersion }); // 호환: 값은 profiles appVersion
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DowntimePayload = api;
 })(typeof self !== 'undefined' ? self : this);

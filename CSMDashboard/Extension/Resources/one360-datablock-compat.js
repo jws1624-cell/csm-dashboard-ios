@@ -20,6 +20,11 @@
     if (!/^\d+$/.test(s)) throw fail('ONE360_SCOPE_INVALID', 'numeric CRM/GU ID required');
     return s.replace(/^0+/, '').padStart(10, '0');
   }
+  // ONE360 앱 버전(?version=) 단일 정본 = bundle.appVersion. 블록별 값 아님 — 모든 요청/metadata probe 가 이 값을 쓴다.
+  function appVersion() {
+    if (!bundle.appVersion) throw fail('ONE360_APP_VERSION_MISSING', 'one360-request-profiles appVersion');
+    return String(bundle.appVersion);
+  }
   function profile(name) {
     var p = bundle.profiles[name];
     if (!p || !p.request) throw fail('ONE360_PROFILE_UNVERIFIED', name);
@@ -47,6 +52,7 @@
     context = context || {};
     var p = profile(name);
     var request = clone(p.request);
+    request.version = appVersion();
     var body = request.payload;
     var accountId = context.accountId != null ? pad(context.accountId) : null;
     var guId = context.guAccountId != null ? pad(context.guAccountId) : null;
@@ -108,10 +114,10 @@
     var request = p.request;
     return {
       host: request.host, appId: request.appId,
-      datablockId: request.datablockId, version: request.version,
+      datablockId: request.datablockId, version: appVersion(),
       method: 'GET',
       url: 'https://' + request.host + '/api/datablocks/v1/apps/' + request.appId +
-        '/datablocks?version=' + request.version + '&ids=' + request.datablockId
+        '/datablocks?version=' + appVersion() + '&ids=' + request.datablockId
     };
   }
   function normalizeRows(name, rows, context) {
@@ -216,6 +222,6 @@
   return {
     buildRequest: buildRequest, buildMetadataProbe: buildMetadataProbe,
     normalizeRows: normalizeRows, fetchRows: fetchRows,
-    getProfile: profile, padCrmId: pad, resolveSaIds: resolveSaIds
+    getProfile: profile, padCrmId: pad, resolveSaIds: resolveSaIds, appVersion: appVersion
   };
 });

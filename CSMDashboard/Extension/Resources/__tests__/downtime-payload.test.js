@@ -19,10 +19,10 @@ assert('1234020 → 0001234020', P.padCrm('1234020') === '0001234020');
 assert('0001234020 유지', P.padCrm('0001234020') === '0001234020');
 assert('숫자 입력도 패딩', P.padCrm(1234020) === '0001234020');
 
-console.log('[2] 식별자 — datablock cb39593b, version 539');
+console.log('[2] 식별자 — datablock cb39593b, version 555(앱 버전)');
 const req = P.buildDowntimeRequest(LG);
 assert('datablockId cb39593b', req.datablockId === 'cb39593b-ac15-4371-9619-daa82bededb0');
-assert('version 539', req.version === '539');
+assert('version 555(앱 버전)', req.version === '555');
 assert('limit 500', req.payload.limit === 500);
 
 console.log('[3] 파라미터 — parameter 키(not name), SINGLE_CUSTOMER');

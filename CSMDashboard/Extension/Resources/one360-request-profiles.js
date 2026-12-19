@@ -1,7 +1,8 @@
 (function(root,factory){if(typeof module==='object'&&module.exports){module.exports=factory();}else{root.One360RequestProfiles=factory();}})(typeof globalThis!=='undefined'?globalThis:this,function(){'use strict';var data={
   "generatedAt": "2026-11-28T19:19:11.780Z",
   "schemaVersion": 1,
-  "sourceMetadataQueryVersion": "546",
+  "appVersion": "555",
+  "appVersionNote": "ONE360 app build number sent as fetch-data/metadata ?version= for EVERY datablock (not per block; it selects the block definitions as of that build). Single source: buildRequest/buildMetadataProbe, one360-db-versions, btp-credit/downtime payload builders all read this. 2026-12-19 546->555 (site current) after per-block metadata compare + multi-customer resultset compare. Older provenance strings (current546/version539) are history.",
   "taxonomy": {
     "all": [
       "SADA.2026",
@@ -20,7 +21,6 @@
         "appId": "a65523c8-ea3d-4cfb-ada1-7aa8c137998b",
         "host": "one360.for.sap",
         "datablockId": "bcc30915-5409-4951-97b6-a3101b87be9a",
-        "version": "546",
         "payload": {
           "filters": [],
           "sortSteps": [],
@@ -123,7 +123,6 @@
         "appId": "a65523c8-ea3d-4cfb-ada1-7aa8c137998b",
         "host": "one360.for.sap",
         "datablockId": "86848a71-de3d-4dd7-a1a7-78db1244ae9b",
-        "version": "546",
         "payload": {
           "filters": [
             {
@@ -332,7 +331,6 @@
         "appId": "a65523c8-ea3d-4cfb-ada1-7aa8c137998b",
         "host": "one360.for.sap",
         "datablockId": "96a97eb7-8ede-490d-a318-8ff226fcd2cc",
-        "version": "546",
         "payload": {
           "filters": [
             {
@@ -515,7 +513,6 @@
         "appId": "a65523c8-ea3d-4cfb-ada1-7aa8c137998b",
         "host": "one360.for.sap",
         "datablockId": "37e52f92-f27d-432e-bca0-6c33e3871649",
-        "version": "546",
         "payload": {
           "filters": [
             {
@@ -705,7 +702,6 @@
         "appId": "a65523c8-ea3d-4cfb-ada1-7aa8c137998b",
         "host": "one360.for.sap",
         "datablockId": "20c1a073-4050-4fc5-b583-a6f910cc8726",
-        "version": "546",
         "payload": {
           "filters": [
             {
@@ -843,7 +839,6 @@
         "appId": "a65523c8-ea3d-4cfb-ada1-7aa8c137998b",
         "host": "one360.for.sap",
         "datablockId": "b5d078cb-d7e2-43bc-8c91-6954054e0862",
-        "version": "546",
         "payload": {
           "filters": [
             {
@@ -990,7 +985,6 @@
         "appId": "a65523c8-ea3d-4cfb-ada1-7aa8c137998b",
         "host": "one360.for.sap",
         "datablockId": "bbb0b100-8dc5-42de-9cb5-94dd0052763c",
-        "version": "546",
         "payload": {
           "filters": [
             {
@@ -1175,7 +1169,6 @@
         "appId": "a65523c8-ea3d-4cfb-ada1-7aa8c137998b",
         "host": "one360.for.sap",
         "datablockId": "6fa5f354-14ad-4862-80e4-aaee5a5ca12e",
-        "version": "546",
         "payload": {
           "filters": [
             {
@@ -1311,7 +1304,6 @@
         "appId": "a65523c8-ea3d-4cfb-ada1-7aa8c137998b",
         "host": "one360.for.sap",
         "datablockId": "9b73a239-410a-4842-8522-200d5f58b35b",
-        "version": "546",
         "payload": {
           "filters": [
             {
@@ -1547,7 +1539,6 @@
         "appId": "a65523c8-ea3d-4cfb-ada1-7aa8c137998b",
         "host": "one360.for.sap",
         "datablockId": "032c5ff3-fdf9-4a3f-bcab-8bb090edd9de",
-        "version": "546",
         "payload": {
           "filters": [
             {
@@ -1773,7 +1764,6 @@
         "appId": "a65523c8-ea3d-4cfb-ada1-7aa8c137998b",
         "host": "one360.for.sap",
         "datablockId": "19c9199d-f353-4225-bada-ad3483b2f60a",
-        "version": "546",
         "payload": {
           "filters": [
             {
@@ -1968,7 +1958,6 @@
         "appId": "a65523c8-ea3d-4cfb-ada1-7aa8c137998b",
         "host": "one360.for.sap",
         "datablockId": "ec37ea18-bd5f-4cd7-a50c-b41017d7e76b",
-        "version": "546",
         "payload": {
           "filters": [],
           "sortSteps": [
@@ -2103,7 +2092,6 @@
         "host": "one360.for.sap",
         "appId": "a65523c8-ea3d-4cfb-ada1-7aa8c137998b",
         "datablockId": "1e40f831-8451-4a29-b0b7-68caebd8ff47",
-        "version": "546",
         "payload": {
           "filters": [
             {
@@ -2239,7 +2227,6 @@
         "host": "one360.for.sap",
         "appId": "a65523c8-ea3d-4cfb-ada1-7aa8c137998b",
         "datablockId": "99321614-2b95-4747-a905-3a2bf6f0a800",
-        "version": "546",
         "payload": {
           "filters": [],
           "sortSteps": [],
@@ -2332,7 +2319,6 @@
         "host": "one360.for.sap",
         "appId": "a65523c8-ea3d-4cfb-ada1-7aa8c137998b",
         "datablockId": "96a97eb7-8ede-490d-a318-8ff226fcd2cc",
-        "version": "546",
         "payload": {
           "filters": [
             {
@@ -2511,7 +2497,6 @@
         "host": "one360.for.sap",
         "appId": "a65523c8-ea3d-4cfb-ada1-7aa8c137998b",
         "datablockId": "3b8e8494-710a-4c28-a9c2-8aaf4df9ee35",
-        "version": "546",
         "payload": {
           "filters": [
             {
@@ -2626,7 +2611,6 @@
         "host": "one360.for.sap",
         "appId": "a65523c8-ea3d-4cfb-ada1-7aa8c137998b",
         "datablockId": "c22ebb88-7b70-4f82-b813-804add873499",
-        "version": "546",
         "payload": {
           "filters": [
             {
@@ -2778,7 +2762,6 @@
         "host": "one360.for.sap",
         "appId": "a65523c8-ea3d-4cfb-ada1-7aa8c137998b",
         "datablockId": "40a8136a-e484-45e8-be34-795643c9da2b",
-        "version": "546",
         "payload": {
           "filters": [
             {
@@ -2884,7 +2867,6 @@
         "host": "one360.for.sap",
         "appId": "a65523c8-ea3d-4cfb-ada1-7aa8c137998b",
         "datablockId": "86848a71-de3d-4dd7-a1a7-78db1244ae9b",
-        "version": "546",
         "payload": {
           "filters": [
             {

@@ -27,7 +27,7 @@ console.log('[2] 6개 datablock의 검증된 profile version/limit');
 const WHICH = ['activeAcv', 'consumedAcv', 'usage', 'unitsCharged', 'adoption', 'contracts'];
 WHICH.forEach(w => {
   const req = P.buildAI360Request(w, CRM);
-  assert(`${w} verified version`, req.version === Compat.getProfile(PROFILE_KEYS[w]).request.version);
+  assert(`${w} = 앱 버전(appVersion)`, req.version === Compat.appVersion());
   assert(`${w} datablockId 존재`, typeof req.datablockId === 'string' && req.datablockId.length > 10);
   assert(`${w} verified limit`, req.payload.limit === Compat.getProfile(PROFILE_KEYS[w]).request.payload.limit);
 });

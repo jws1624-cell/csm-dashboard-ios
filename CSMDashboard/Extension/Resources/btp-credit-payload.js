@@ -1,4 +1,4 @@
-// btp-credit-payload.js — ONE360 BTP Credit datablock POST 바디 빌더 (version 548)
+// btp-credit-payload.js — ONE360 BTP Credit datablock POST 바디 빌더 (version = one360-request-profiles appVersion)
 // royalty(reporting.ondemand.com XLSX) 대체: ONE360 BTP Credits datablock 2종을 ext 본인
 //   크롬 SSO 쿠키로 직접 조회한다. downtime-payload.js 패턴 미러.
 //
@@ -21,7 +21,12 @@
 
   var BTP_BALANCE_DB = '0894a192-5f82-442d-94a1-7596b252fcc5';
   var BTP_SERVICE_DB = '903419c1-8a36-485a-8c48-97b1f149f1c2';
-  var BTP_CREDIT_VERSION = '548';
+  // ONE360 앱 버전 = one360-request-profiles.js appVersion 단일 정본. 로드 순서와 무관하게 요청 생성 시점에 읽는다.
+  function appVersion() {
+    var b = (typeof module !== 'undefined' && module.exports) ? require('./one360-request-profiles') : root.One360RequestProfiles;
+    if (!b || !b.appVersion) throw new Error('ONE360_APP_VERSION_MISSING: one360-request-profiles.js not loaded');
+    return String(b.appVersion);
+  }
 
   var BALANCE_COLUMNS = [
     'ORDER_ID', 'AGREEMENT_ID', 'bill-month-1', 'BILL_START_DATE', 'BILL_END_DATE',
@@ -89,7 +94,7 @@
     var padded = padCrm(crmId);
     return {
       datablockId: BTP_BALANCE_DB,
-      version: BTP_CREDIT_VERSION,
+      version: appVersion(),
       payload: {
         filters: creditFilterBlock([
           { column: 'BILL_END_DATE', operator: 'GT_EQ', values: ['${exp:currentMonth-13M}'],
@@ -114,7 +119,7 @@
     var padded = padCrm(crmId);
     return {
       datablockId: BTP_SERVICE_DB,
-      version: BTP_CREDIT_VERSION,
+      version: appVersion(),
       payload: {
         filters: creditFilterBlock([
           { column: 'SOLUTION_AREA_ID', operator: 'IN', values: [saCode],
@@ -168,7 +173,6 @@
   var api = {
     BTP_BALANCE_DB: BTP_BALANCE_DB,
     BTP_SERVICE_DB: BTP_SERVICE_DB,
-    BTP_CREDIT_VERSION: BTP_CREDIT_VERSION,
     BALANCE_COLUMNS: BALANCE_COLUMNS,
     SERVICE_COLUMNS: SERVICE_COLUMNS,
     padCrm: padCrm,
@@ -179,6 +183,7 @@
     prevMonthYm: prevMonthYm,
   };
 
+  Object.defineProperty(api, 'BTP_CREDIT_VERSION', { enumerable: true, get: appVersion }); // 호환: 값은 profiles appVersion
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.BtpCreditPayload = api;
 })(typeof self !== 'undefined' ? self : this);

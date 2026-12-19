@@ -53,7 +53,7 @@ function make({ cacheHit = null, balRows = [], svcRows = [], throwOn = null }) {
     t('2회 호출(balance 먼저)', calls.length === 2 && calls[0].dbId === BP.BTP_BALANCE_DB && calls[1].dbId === BP.BTP_SERVICE_DB);
     t('balance payload = 공유 빌더', JSON.stringify(calls[0].payload) === JSON.stringify(BP.buildBtpBalanceRequest('1234020').payload));
     t('service payload = 202611/SABTP.2026', JSON.stringify(calls[1].payload) === JSON.stringify(BP.buildBtpServiceRequest('1234020', 'SABTP.2026', '202611').payload));
-    t('host/version = one360.for.sap / v548', calls.every(c => c.host === 'one360.for.sap' && c.version === BP.BTP_CREDIT_VERSION));
+    t('host/version = one360.for.sap / 앱 버전(BTP_CREDIT_VERSION)', calls.every(c => c.host === 'one360.for.sap' && c.version === BP.BTP_CREDIT_VERSION));
     t('결과 ok + ext shape', r.ok === true && r.source === 'one360-btp-credit' && r.latestMonth === '202611'
       && r.balanceTrend.length === 1 && r.serviceByMonth[0].SERVICE_SHORT_NAME === 'Integration Suite' && Array.isArray(r.lineItems));
   }

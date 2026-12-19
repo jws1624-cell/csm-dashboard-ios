@@ -5,6 +5,8 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const src = fs.readFileSync(path.join(__dirname, '..', 'sidepanel.js'), 'utf8');
+// popup.html 은 one360-request-profiles.js 를 sidepanel.js 보다 먼저 로드한다(one360Fetch 기본 version = appVersion). 실환경과 동일하게 로드.
+globalThis.One360RequestProfiles = require('../one360-request-profiles');
 function body(name) {
   const m = src.match(new RegExp(`(?:async )?function ${name}\\([\\s\\S]*?\\n\\}`));
   assert.ok(m, `${name} 본문을 찾지 못함`);
